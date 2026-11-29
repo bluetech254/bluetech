@@ -24,6 +24,21 @@ export const TrackOrderPage = () => {
   // Loaded models
   const [order, setOrder] = useState<Order | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
+  const pollRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Start polling whenever a result is loaded
+  React.useEffect(() => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    if (!order && !booking) return;
+    pollRef.current = setInterval(() => {
+      if (order) {
+        getOrderById(order.id).then(d => setOrder(d)).catch(() => {});
+      } else if (booking) {
+        getBookingById(booking.id).then(d => setBooking(d)).catch(() => {});
+      }
+    }, 15000);
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [order?.id, booking?.id]);
 
   // Trigger search on mount if parameters present
   useEffect(() => {

@@ -28,12 +28,19 @@ export const BookingDetailPage = () => {
   const [stkModal, setStkModal] = useState<{ bookingId: string; amount: number } | null>(null);
   const [verifyStatus, setVerifyStatus] = useState<'idle' | 'verifying' | 'paid' | 'failed'>('idle');
 
-  useEffect(() => {
+  const fetchBooking = () => {
     if (!id) return;
     getBookingById(id)
       .then((r: any) => setBooking(r.data ?? r))
       .catch(() => toast.error('Booking not found'))
       .finally(() => setLoading(false));
+  };
+
+  // Initial fetch + poll every 15s to mirror admin status updates
+  useEffect(() => {
+    fetchBooking();
+    const interval = setInterval(fetchBooking, 15000);
+    return () => clearInterval(interval);
   }, [id]);
 
   if (loading) return <Loading fullScreen message="Loading booking..." />;

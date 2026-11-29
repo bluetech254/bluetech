@@ -14,15 +14,16 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-const STATUS_STEPS = ['pending', 'confirmed', 'processing', 'shipped', 'delivered'];
+const STATUS_STEPS = ['pending', 'confirmed', 'processing', 'dispatched', 'delivered', 'completed'];
 
 const STATUS_COLOR: Record<string, { bg: string; text: string; dot: string }> = {
-  pending:    { bg: 'bg-amber-50',  text: 'text-amber-700',  dot: 'bg-amber-400' },
-  confirmed:  { bg: 'bg-blue-50',   text: 'text-blue-700',   dot: 'bg-blue-400' },
-  processing: { bg: 'bg-violet-50', text: 'text-violet-700', dot: 'bg-violet-400' },
-  shipped:    { bg: 'bg-indigo-50', text: 'text-indigo-700', dot: 'bg-indigo-400' },
-  delivered:  { bg: 'bg-emerald-50',text: 'text-emerald-700',dot: 'bg-emerald-400' },
-  cancelled:  { bg: 'bg-red-50',    text: 'text-red-600',    dot: 'bg-red-400' },
+  pending:    { bg: 'bg-amber-50',   text: 'text-amber-700',   dot: 'bg-amber-400' },
+  confirmed:  { bg: 'bg-blue-50',    text: 'text-blue-700',    dot: 'bg-blue-400' },
+  processing: { bg: 'bg-violet-50',  text: 'text-violet-700',  dot: 'bg-violet-400' },
+  dispatched: { bg: 'bg-indigo-50',  text: 'text-indigo-700',  dot: 'bg-indigo-400' },
+  delivered:  { bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-400' },
+  completed:  { bg: 'bg-green-50',   text: 'text-green-700',   dot: 'bg-green-500' },
+  cancelled:  { bg: 'bg-red-50',     text: 'text-red-600',     dot: 'bg-red-400' },
 };
 
 const STEP_ICONS = [Clock, CheckCircle2, Box, Truck, CheckCircle2];
@@ -52,12 +53,12 @@ export const OrderDetailPage = () => {
   const [verifyStatus, setVerifyStatus] = useState<'idle' | 'verifying' | 'paid' | 'failed'>('idle');
   const [productImages, setProductImages] = useState<Record<string, string>>({});
 
-  useEffect(() => {
+  const fetchOrder = () => {
     if (!id) return;
     getOrderById(id)
       .then(data => {
         setOrder(data);
-        // Fetch images for each order item in parallel
+        // Fetch images for each order item in parallel (only on first load)
         const items = (data as any).order_items ?? (data as any).items ?? [];
         const ids: string[] = Array.from(new Set<string>(
           items.map((i: any) => i.product_id as string).filter((x: any): x is string => Boolean(x))
@@ -71,6 +72,16 @@ export const OrderDetailPage = () => {
       })
       .catch(() => toast.error('Order not found'))
       .finally(() => setLoading(false));
+  };
+
+  // Initial fetch + poll every 15s to pick up status changes from admin
+  useEffect(() => {
+    fetchOrder();
+    const interval = setInterval(() => {
+      if (!id) return;
+      getOrderById(id).then(data => setOrder(data)).catch(() => {});
+    }, 15000);
+    return () => clearInterval(interval);
   }, [id]);
 
   const handleCancel = async () => {
