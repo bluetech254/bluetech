@@ -8,7 +8,7 @@
  * - No cookies, no PII unless the user explicitly provides a phone (F4)
  */
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/api\/v1\/?$/, "");
 const SESSION_KEY = "bt_session_id";
 
 /** Generate a simple UUID v4 */
