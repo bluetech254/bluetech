@@ -14,6 +14,7 @@ class OrderStatus(str, Enum):
     processing = "processing"
     dispatched = "dispatched"
     delivered  = "delivered"
+    completed  = "completed"
     cancelled  = "cancelled"
 
 
@@ -43,4 +44,4 @@ class OrderCreate(BaseModel):
 
 
 class StatusUpdate(BaseModel):
-    status: Literal["pending", "confirmed", "processing", "dispatched", "delivered", "cancelled"]
+    status: Literal["pending", "confirmed", "processing", "dispatched", "delivered", "completed", "cancelled"]

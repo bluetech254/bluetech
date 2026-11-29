@@ -135,13 +135,8 @@ def update_booking_status(booking_id: UUID, status: str) -> dict:
                 f"Must move one step at a time ({current} → {expected}) or cancel."
             )
 
-        # Payment gate: a booking cannot be Completed until the final payment is paid.
-        # No way around it — prompt the customer for payment instead.
-        if status == "completed" and booking.get("final_payment_status") != "paid":
-            raise ValueError(
-                "Final payment not received — prompt the customer for payment before completing. "
-                "Status cannot move to 'completed' while unpaid."
-            )
+        # No payment gate on completion — admin closes the booking manually
+        # once the device is returned and all payment is settled.
 
     resp = db.table("bookings").update({"status": status}).eq("id", str(booking_id)).execute()
     if not resp.data:

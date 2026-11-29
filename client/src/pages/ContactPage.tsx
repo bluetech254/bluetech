@@ -102,7 +102,7 @@ export const ContactPage = () => {
                 </div>
                 <div>
                   <p className="font-bold text-slate-900 text-xs">Email</p>
-                  <a href="mailto:bluetechnology58@gmail.com" className="font-semibold text-slate-700 mt-0.5 text-xs sm:text-sm hover:text-blue-600 block">bluetechnology58@gmail.com</a>
+                  <a href="mailto:support@fixit-bluetechnology.co.ke" className="font-semibold text-slate-700 mt-0.5 text-xs sm:text-sm hover:text-blue-600 block">support@fixit-bluetechnology.co.ke</a>
                 </div>
               </div>
 

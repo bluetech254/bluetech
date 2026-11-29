@@ -47,21 +47,21 @@ export interface RepairService {
 // Order
 export interface Order {
   id: string;
-  order_number: string;
-  customer_name: string;
+  order_number?: string;
+  full_name: string;
+  customer_name?: string;  // alias — API returns full_name
   phone_number: string;
   email?: string;
   delivery_address: string;
   delivery_zone: string;
-  items: OrderItem[];
+  order_items: OrderItem[];
   subtotal: number;
   delivery_fee: number;
+  points_discount?: number;
   total_amount: number;
-  payment_method: 'mpesa' | 'cash_on_delivery' | 'points_only' | 'mpesa';
+  payment_method: 'mpesa' | 'cash_on_delivery' | 'paystack' | 'points_only';
   payment_status: 'paid' | 'unpaid' | 'pending';
-  status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
-  checkout_request_id?: string;
-  mpesa_receipt?: string;
+  status: 'pending' | 'confirmed' | 'processing' | 'dispatched' | 'delivered' | 'completed' | 'cancelled';
   points_redeemed?: number;
   notes?: string;
   created_at: string;
@@ -69,11 +69,12 @@ export interface Order {
 
 export interface OrderItem {
   id: string;
+  order_id: string;
   product_id: string;
-  product_name: string;
+  product_title: string;
   quantity: number;
-  price: number;
-  subtotal: number;
+  unit_price: number;
+  total_price: number;
 }
 
 // Booking

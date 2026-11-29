@@ -84,12 +84,13 @@ export const TrackOrderPage = () => {
   // 1. Order Timeline
   const renderOrderTimeline = (ord: Order) => {
     const orderStatuses: { key: string; title: string; desc: string }[] = [
-      { key: 'pending', title: 'Order Placed', desc: 'Order logged and awaiting payment authorization.' },
-      { key: 'confirmed', title: 'Confirmed', desc: 'Payment verified and order accepted by our team.' },
-      { key: 'processing', title: 'Preparing Dispatch', desc: 'Catalog items are being picked, checked, and securely wrapped.' },
-      { key: 'dispatched', title: 'Dispatched', desc: 'Package dispatched to shipping courier, heading to your location.' },
-      { key: 'delivered', title: 'Delivered', desc: 'Courier handoff complete and verified.' },
-      { key: 'cancelled', title: 'Cancelled', desc: 'This order was cancelled before fulfilment.' },
+      { key: 'pending',    title: 'Order Placed',       desc: 'Order logged and awaiting payment authorization.' },
+      { key: 'confirmed',  title: 'Confirmed',          desc: 'Payment verified and order accepted by our team.' },
+      { key: 'processing', title: 'Preparing Dispatch', desc: 'Items are being picked, checked, and securely wrapped.' },
+      { key: 'dispatched', title: 'Dispatched',         desc: 'Package dispatched to courier, heading to your location.' },
+      { key: 'delivered',  title: 'Delivered',          desc: 'Courier handoff complete and verified.' },
+      { key: 'completed',  title: 'Completed',          desc: 'Order fully completed. Thank you for shopping with us!' },
+      { key: 'cancelled',  title: 'Cancelled',          desc: 'This order was cancelled before fulfilment.' },
     ];
 
     // Find active step index
@@ -148,7 +149,7 @@ export const TrackOrderPage = () => {
         <div className="border-t border-slate-150 pt-5 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs text-slate-600 text-left">
           <div className="space-y-1.5">
             <p className="font-bold text-slate-400 uppercase tracking-wider text-[10px]">Shipping Destination</p>
-            <p className="font-bold text-slate-800 text-sm">{ord.customer_name}</p>
+            <p className="font-bold text-slate-800 text-sm">{ord.full_name || ord.customer_name}</p>
             <p className="flex items-center"><MapPin className="w-3.5 h-3.5 mr-1 text-slate-400 flex-shrink-0" /> {ord.delivery_address} ({ord.delivery_zone})</p>
             <p className="flex items-center"><Phone className="w-3.5 h-3.5 mr-1 text-slate-400 flex-shrink-0" /> {ord.phone_number}</p>
           </div>

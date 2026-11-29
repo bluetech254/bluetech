@@ -2,11 +2,11 @@
 orders/service.py — Orders domain business logic.
 
 Lifecycle (strict, single-step, no skipping):
-  pending → confirmed → processing → dispatched → delivered
-  Any non-terminal (not delivered) → cancelled.
-  Delivered and cancelled are terminal.
+  pending → confirmed → processing → dispatched → delivered → completed
+  Any non-terminal → cancelled.
+  completed and cancelled are terminal.
 
-Fees: flat delivery KES 1 (delivery_zones table values are informational only).
+Fees: flat delivery KES 5 for all zones.
 Rewards: loyalty (10%%) + referral (50 pts, first delivered order) awarded only
 on the transition to delivered, exactly once. Cancel restores stock and points.
 """
@@ -27,8 +27,8 @@ from orders.models import OrderCreate, OrderItemCreate
 logger = logging.getLogger(__name__)
 
 
-ORDER_CHAIN = ["pending", "confirmed", "processing", "dispatched", "delivered"]
-ORDER_TERMINAL = {"delivered", "cancelled"}
+ORDER_CHAIN = ["pending", "confirmed", "processing", "dispatched", "delivered", "completed"]
+ORDER_TERMINAL = {"completed", "cancelled"}
 
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
@@ -299,20 +299,17 @@ def update_order_status(order_id: UUID, status: str) -> dict:
     status = status.lower()
 
     if current in ORDER_TERMINAL:
-        # Cancelled cannot move; delivered cannot be cancelled or moved.
         raise ValueError(f"Order is in terminal state '{current}'; no further transitions allowed.")
     if status not in ORDER_CHAIN and status != "cancelled":
         raise ValueError(f"Unknown status '{status}'. Must be one of {ORDER_CHAIN} or 'cancelled'.")
 
     if status == "cancelled":
-        # Admin cancel allowed from any non-terminal state; delivered already blocked above.
-        # Refund stock/points then cancel.
+        # Admin cancel allowed from any non-terminal state.
         _restore_stock_and_points(order)
     else:
         if current == status:
             raise ValueError(f"Order is already '{current}'.")
-        # Payment gate: an order cannot move to Delivered until it is paid.
-        # No way around it — prompt the customer for payment instead.
+        # Payment gate: order cannot move to delivered until paid.
         if status == "delivered" and order.get("payment_status") != "paid":
             raise ValueError(
                 "Payment not received — prompt the customer for payment before delivering. "
@@ -337,7 +334,7 @@ def update_order_status(order_id: UUID, status: str) -> dict:
     order = get_order_by_id(order_id)
 
     if status == "delivered":
-        # Reward only on actual transition (current was dispatched, not delivered).
+        # Award loyalty + referral on delivery transition.
         _handle_delivery_rewards(order)
 
     return order
@@ -411,12 +408,10 @@ def cancel_order_by_client(order_id: UUID, user_id: str | None) -> dict:
 
 
 def cancel_order_by_admin(order_id: UUID) -> dict:
-    """Admin cancels any non-delivered, non-cancelled order. Refunds stock/points."""
+    """Admin cancels any non-terminal, non-cancelled order. Refunds stock/points."""
     order = get_order_by_id(order_id)
-    if order["status"] == "delivered":
-        raise ValueError("Cannot cancel a delivered order")
-    if order["status"] == "cancelled":
-        raise ValueError("Order is already cancelled")
+    if order["status"] in ORDER_TERMINAL:
+        raise ValueError(f"Cannot cancel an order with status '{order['status']}'")
     _restore_stock_and_points(order)
     db.table("orders").update({"status": "cancelled"}).eq("id", str(order_id)).execute()
     return {"message": "Order cancelled"}
