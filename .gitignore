@@ -20,6 +20,7 @@ admin/node_modules/
 
 # Environment variables
 .env
+.env.dev
 .env.local
 .env.production.local
 .env.development.local
@@ -73,6 +74,9 @@ Untitled-*
 # Database
 *.db
 *.sqlite3
+
+# Dev DB init dumps (may contain production data)
+db/init/*.sql
 
 # Supabase local
 supabase/.branches/
