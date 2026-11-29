@@ -397,7 +397,7 @@ function LeadsTab({ leads, setLeads, dateStr, locked, callbacks, setCallbacks }:
   const totalLeads   = leads.length;
   const closedLeads  = leads.filter((l: any) => l.status === "closed").length;
   const pendingLeads = leads.filter((l: any) => l.status === "pending").length;
-  const nogoLeads    = leads.filter((l: any) => l.status === "no_go").length;
+  const lostLeads    = leads.filter((l: any) => l.status === "lost").length;
   const schedLeads   = leads.filter((l: any) => l.status === "scheduled").length;
   const convPct      = totalLeads ? Math.round(closedLeads / totalLeads * 100) : 0;
 
@@ -415,12 +415,36 @@ function LeadsTab({ leads, setLeads, dateStr, locked, callbacks, setCallbacks }:
     finally { setAdding(false); }
   }
 
-  async function handleStatus(id: string, status: string) {
+  const [closingLead, setClosingLead] = useState<any>(null);
+  const [saleDetail, setSaleDetail]   = useState("");
+  const [savingClose, setSavingClose] = useState(false);
+
+  async function handleStatus(lead: any, status: string) {
     if (locked) return;
+    if (status === "closed") {
+      setClosingLead(lead);
+      setSaleDetail(lead.sale_detail || "");
+      return;
+    }
     try {
-      const updated = await adminApi.dailyUpdateLead(id, dateStr, { status });
-      setLeads((prev: any[]) => prev.map(l => l.id === id ? updated : l));
+      const updated = await adminApi.dailyUpdateLead(lead.id, dateStr, { status });
+      setLeads((prev: any[]) => prev.map(l => l.id === lead.id ? updated : l));
     } catch (e: any) { alert(e.message); }
+  }
+
+  async function confirmClose() {
+    if (!closingLead) return;
+    setSavingClose(true);
+    try {
+      const updated = await adminApi.dailyUpdateLead(closingLead.id, dateStr, {
+        status: "closed",
+        sale_detail: saleDetail.trim() || undefined,
+      });
+      setLeads((prev: any[]) => prev.map(l => l.id === closingLead.id ? updated : l));
+      setClosingLead(null);
+      setSaleDetail("");
+    } catch (e: any) { alert(e.message); }
+    finally { setSavingClose(false); }
   }
 
   async function handleDelete(id: string) {
@@ -501,7 +525,7 @@ function LeadsTab({ leads, setLeads, dateStr, locked, callbacks, setCallbacks }:
         <KpiChip label="Total" value={totalLeads} color="blue" />
         <KpiChip label="Closed" value={closedLeads} color="green" />
         <KpiChip label="Pending" value={pendingLeads} color="amber" />
-        <KpiChip label="No-Go" value={nogoLeads} color="violet" />
+        <KpiChip label="Lost" value={lostLeads} color="violet" />
         {schedLeads > 0 && <KpiChip label="Scheduled" value={schedLeads} color="cyan" />}
         <KpiChip label={`${convPct}% Conv.`} value="" color="cyan" />
       </div>
@@ -532,7 +556,7 @@ function LeadsTab({ leads, setLeads, dateStr, locked, callbacks, setCallbacks }:
                 <tbody>
                   {rows.map((lead: any, i: number) => (
                     <LeadRow key={lead.id} lead={lead} idx={i + 1} locked={locked}
-                      onStatus={(s: string) => handleStatus(lead.id, s)}
+                      onStatus={(s: string) => handleStatus(lead, s)}
                       onDelete={() => handleDelete(lead.id)}
                     />
                   ))}
@@ -541,6 +565,30 @@ function LeadsTab({ leads, setLeads, dateStr, locked, callbacks, setCallbacks }:
             </div>
           );
         })
+      )}
+
+      {/* Close lead modal */}
+      {closingLead && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="card w-full max-w-md p-5 space-y-4">
+            <h3 className="text-sm font-bold text-ink">Mark Lead as Closed</h3>
+            <p className="text-xs text-ink-dim">What was sold or booked? (optional but recommended)</p>
+            <input
+              value={saleDetail}
+              onChange={e => setSaleDetail(e.target.value)}
+              placeholder="e.g. iPhone 12 screen repair, sold charger"
+              className="input-sm w-full"
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => { setClosingLead(null); setSaleDetail(""); }} className="btn-ghost text-xs !py-2">Cancel</button>
+              <button onClick={confirmClose} disabled={savingClose} className="btn-primary text-xs !py-2 flex items-center gap-1.5">
+                {savingClose ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                Save as Closed
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ── Callback requests (F4) ─────────────────────────────────────── */}
@@ -618,24 +666,25 @@ function LeadRow({ lead, idx, locked, onStatus, onDelete }: any) {
       <td className="px-4 py-2.5 text-ink-dim text-xs">{idx}</td>
       <td className="px-4 py-2.5 text-xs text-ink">{label}</td>
       <td className="px-4 py-2.5 text-xs text-ink-dim">
-        {lead.customer_name || lead.phone ? (
-          <span>{lead.customer_name ?? ""}{lead.customer_name && lead.phone ? " · " : ""}{lead.phone ?? ""}</span>
-        ) : "—"}
+        <div className="flex flex-col">
+          <span>{lead.customer_name || lead.phone ? `${lead.customer_name ?? ""}${lead.customer_name && lead.phone ? " · " : ""}${lead.phone ?? ""}` : "—"}</span>
+          {lead.sale_detail && <span className="text-[11px] text-green-400/80">{lead.sale_detail}</span>}
+        </div>
       </td>
       <td className="px-4 py-2.5">
         <div className="flex gap-1">
-          {(["pending", "closed", "no_go"] as const).map(s => (
+          {(["pending", "closed", "lost"] as const).map(s => (
             <button key={s} disabled={locked}
-              onClick={() => onStatus(s)}
+              onClick={() => onStatus(lead, s)}
               className={`text-xs px-2 py-0.5 rounded-full border transition-colors ${
                 lead.status === s
-                  ? s === "closed"   ? "bg-green-500/20 text-green-400 border-green-500/30"
-                  : s === "no_go"    ? "bg-red-500/20 text-red-400 border-red-500/30"
-                                     : "bg-blue-500/20 text-blue-400 border-blue-500/30"
+                  ? s === "closed" ? "bg-green-500/20 text-green-400 border-green-500/30"
+                  : s === "lost"   ? "bg-red-500/20 text-red-400 border-red-500/30"
+                                   : "bg-blue-500/20 text-blue-400 border-blue-500/30"
                   : "border-base-border text-ink-dim hover:border-ink-dim"
               } disabled:cursor-default`}
             >
-              {s === "no_go" ? "No-Go" : s.charAt(0).toUpperCase() + s.slice(1)}
+              {s.charAt(0).toUpperCase() + s.slice(1)}
             </button>
           ))}
         </div>
@@ -1213,7 +1262,7 @@ function EodTab({ eod, dateStr, loading, onLoad, session }: any) {
             <KpiChip label="Total" value={eod.leads?.total ?? 0} color="blue" />
             <KpiChip label="Closed" value={eod.leads?.closed ?? 0} color="green" />
             <KpiChip label="Pending" value={eod.leads?.pending ?? 0} color="amber" />
-            <KpiChip label="No-Go" value={eod.leads?.no_go ?? 0} color="violet" />
+            <KpiChip label="Lost" value={eod.leads?.lost ?? 0} color="violet" />
             <KpiChip label={`${eod.leads?.conversion ?? 0}% Conv.`} value="" color="cyan" />
           </div>
           {eod.leads?.by_channel && Object.entries(eod.leads.by_channel).map(([ch, data]: any) => (

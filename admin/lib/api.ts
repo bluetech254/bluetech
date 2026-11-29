@@ -177,7 +177,7 @@ export const adminApi = {
   dailyGetLeads:    (date: string) => request<any[]>(`/api/v1/daily/report/${date}/leads`),
   dailyAddLeads:    (date: string, body: { channel: string; source?: string; quantity: number; customer_name?: string; phone?: string; notes?: string }) =>
     request<any[]>(`/api/v1/daily/report/${date}/leads`, { method: "POST", body: JSON.stringify(body) }),
-  dailyUpdateLead:  (id: string, date: string, body: { status: string; invoice_id?: string; phone?: string }) =>
+  dailyUpdateLead:  (id: string, date: string, body: { status: string; invoice_id?: string; phone?: string; sale_detail?: string }) =>
     request<any>(`/api/v1/daily/leads/${id}${qs({ date_str: date })}`, { method: "PATCH", body: JSON.stringify(body) }),
   dailyDeleteLead:  (id: string, date: string) =>
     request<any>(`/api/v1/daily/leads/${id}${qs({ date_str: date })}`, { method: "DELETE" }),

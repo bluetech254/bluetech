@@ -161,7 +161,7 @@ export const OrdersPage = () => {
                   Book a Repair
                 </Link>
               </div>
-            ) : bookings.map(booking => (
+            ) : bookings.filter(b => b.status !== 'cancelled').map(booking => (
               <Link key={booking.id} to={`/bookings/${booking.id}`}
                 className="group flex items-center gap-4 bg-white border border-slate-100 rounded-2xl px-4 py-4 hover:border-violet-200 hover:shadow-md hover:shadow-violet-50 transition-all">
                 <div className="w-10 h-10 bg-violet-50 rounded-xl flex items-center justify-center shrink-0 group-hover:bg-violet-100 transition-colors">

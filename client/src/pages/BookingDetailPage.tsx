@@ -67,7 +67,7 @@ export const BookingDetailPage = () => {
             <h1 className="text-lg font-black text-slate-900">Repair Booking</h1>
           </div>
           <span className={`text-xs font-bold px-3 py-1.5 rounded-full capitalize ${STATUS_COLOR[booking.status] ?? 'bg-slate-100 text-slate-600'}`}>
-            {booking.status.replace(/_/g, ' ')}
+            {(booking.status === 'completed' ? 'completed' : booking.status).replace(/_/g, ' ')}
           </span>
         </div>
         <p className="text-xs text-slate-400">{new Date(booking.created_at).toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' })}</p>

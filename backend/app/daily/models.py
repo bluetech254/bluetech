@@ -24,7 +24,7 @@ VALID_SOURCES = {
     "google", "google_maps", "website", "instagram", "facebook",
     "tiktok", "youtube", "threads", "referral", "other", "unknown",
 }
-VALID_STATUSES = {"pending", "closed", "no_go", "scheduled"}
+VALID_STATUSES = {"pending", "closed", "lost", "scheduled"}
 
 
 class LeadCreate(BaseModel):
@@ -37,9 +37,10 @@ class LeadCreate(BaseModel):
 
 
 class LeadStatusUpdate(BaseModel):
-    status:     str
-    invoice_id: Optional[str] = None
-    phone:      Optional[str] = None
+    status:      str
+    invoice_id:  Optional[str] = None
+    phone:       Optional[str] = None
+    sale_detail: Optional[str] = None  # what was sold/booked when closed
 
 
 # ── Logistics ─────────────────────────────────────────────────────────────────

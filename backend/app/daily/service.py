@@ -166,6 +166,8 @@ def update_lead(lead_id: str, payload: LeadStatusUpdate, report_date: date) -> d
         updates["invoice_id"] = payload.invoice_id
     if payload.phone:
         updates["phone"] = payload.phone
+    if payload.sale_detail is not None:
+        updates["sale_detail"] = payload.sale_detail
 
     db.table("daily_leads").update(updates).eq("id", lead_id).execute()
 
@@ -344,7 +346,7 @@ def get_eod_snapshot(report_date: date) -> dict:
     total_leads  = len(leads)
     closed_leads = [l for l in leads if l.get("status") == "closed"]
     pending_leads = [l for l in leads if l.get("status") == "pending"]
-    nogo_leads   = [l for l in leads if l.get("status") == "no_go"]
+    lost_leads   = [l for l in leads if l.get("status") == "lost"]
     sched_leads  = [l for l in leads if l.get("status") == "scheduled"]
     conversion   = round((len(closed_leads) / total_leads * 100), 1) if total_leads > 0 else 0.0
 
@@ -414,7 +416,7 @@ def get_eod_snapshot(report_date: date) -> dict:
             "total":      total_leads,
             "closed":     len(closed_leads),
             "pending":    len(pending_leads),
-            "no_go":      len(nogo_leads),
+            "lost":       len(lost_leads),
             "scheduled":  len(sched_leads),
             "conversion": conversion,
             "linked_sales": round(linked_sales, 2),
