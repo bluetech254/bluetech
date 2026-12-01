@@ -8,6 +8,7 @@
 
 import { useCallback, useState } from 'react';
 import toast from 'react-hot-toast';
+import { PAYSTACK_PUBLIC_KEY } from '../utils/constants';
 
 declare global {
   interface Window {
@@ -66,10 +67,10 @@ export function usePaystack() {
   const [loading, setLoading] = useState(false);
 
   const pay = useCallback(async (opts: PayOptions) => {
-    const publicKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
+    const publicKey = PAYSTACK_PUBLIC_KEY;
     if (!publicKey) {
       toast.error('Payment not configured. Contact support.');
-      console.error('VITE_PAYSTACK_PUBLIC_KEY is not set');
+      console.error('PAYSTACK_PUBLIC_KEY is not set');
       return;
     }
 
