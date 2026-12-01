@@ -26,7 +26,7 @@ const STATUS_COLOR: Record<string, { bg: string; text: string; dot: string }> = 
   cancelled:  { bg: 'bg-red-50',     text: 'text-red-600',     dot: 'bg-red-400' },
 };
 
-const STEP_ICONS = [Clock, CheckCircle2, Box, Truck, CheckCircle2];
+const STEP_ICONS = [Clock, CheckCircle2, Box, Truck, CheckCircle2, Package];
 
 const StatusBadge = ({ status }: { status: string }) => {
   const s = STATUS_COLOR[status] ?? { bg: 'bg-slate-50', text: 'text-slate-600', dot: 'bg-slate-400' };
