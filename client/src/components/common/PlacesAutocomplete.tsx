@@ -12,7 +12,8 @@ interface Prediction {
   place_id: string;
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
+import { API_BASE_URL } from '../../utils/constants';
+const API_BASE = API_BASE_URL;
 
 const PlacesAutocomplete = ({ value, onChange, error }: Props) => {
   const [inputVal, setInputVal] = useState(value);

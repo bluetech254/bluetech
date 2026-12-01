@@ -24,7 +24,8 @@ const DEVICE_CATEGORIES = [
   { type: 'gadget',  label: 'Gadget',  icon: Cpu },
 ];
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
+import { API_BASE_URL } from '../utils/constants';
+const API_BASE = API_BASE_URL;
 
 export const BookRepairPage = () => {
   const { serviceId } = useParams<{ serviceId: string }>();
