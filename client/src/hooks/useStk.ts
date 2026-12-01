@@ -14,6 +14,7 @@ import { useCallback, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { initiateOrderPayment, verifyOrderPayment } from '../api/payments';
+import { PAYMENTS_API_URL, PAYMENTS_API_KEY } from '../utils/constants';
 
 export type StkPhase = 'idle' | 'initiating' | 'waiting' | 'paid' | 'failed';
 
@@ -42,7 +43,7 @@ export function useStk() {
 
   const pay = useCallback(
     async (opts: StkOptions) => {
-      if (!import.meta.env.VITE_PAYMENTS_API_URL || !import.meta.env.VITE_PAYMENTS_API_KEY) {
+      if (!PAYMENTS_API_URL || !PAYMENTS_API_KEY) {
         toast.error('Payment is not configured. Contact support.');
         return;
       }

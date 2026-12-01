@@ -1,10 +1,9 @@
 import axios from 'axios';
-
-const baseURL = (import.meta.env.VITE_PAYMENTS_API_URL as string) || '';
+import { PAYMENTS_API_URL, PAYMENTS_API_KEY } from '../utils/constants';
 
 const paymentsApi = axios.create({
-  baseURL,
-  headers: { 'X-API-Key': (import.meta.env.VITE_PAYMENTS_API_KEY as string) || '' },
+  baseURL: PAYMENTS_API_URL,
+  headers: { 'X-API-Key': PAYMENTS_API_KEY },
 });
 
 export interface InitiateOrderResponse {

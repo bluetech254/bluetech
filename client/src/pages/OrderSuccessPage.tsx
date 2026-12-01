@@ -17,7 +17,6 @@ import { trackCartEvent } from '../lib/analytics';
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
   cash_on_delivery: 'Cash on Delivery',
   mpesa:            'M-Pesa',
-  paystack:         'Card (Paystack)',
   points_only:      'Loyalty Points',
 };
 

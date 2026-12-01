@@ -59,7 +59,7 @@ export interface Order {
   delivery_fee: number;
   points_discount?: number;
   total_amount: number;
-  payment_method: 'mpesa' | 'cash_on_delivery' | 'paystack' | 'points_only';
+  payment_method: 'mpesa' | 'cash_on_delivery' | 'points_only';
   payment_status: 'paid' | 'unpaid' | 'pending';
   status: 'pending' | 'confirmed' | 'processing' | 'dispatched' | 'delivered' | 'completed' | 'cancelled';
   points_redeemed?: number;
