@@ -40,6 +40,7 @@ export interface RepairService {
   category: string;
   estimated_duration: string;
   warranty_period?: string;
+  image_url?: string;
   image?: string;
   created_at: string;
 }

@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api/v1/repair-services", tags=["Repair Services"])
 # Public columns. base_price and updated_at are intentionally excluded.
 PUBLIC_COLUMNS = (
     "id, service_name, service_category, description, "
-    "is_active, created_at"
+    "image_url, is_active, created_at"
 )
 
 

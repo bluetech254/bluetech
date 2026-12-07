@@ -44,6 +44,7 @@ export const normalizeService = (raw: any): RepairService => ({
   category:           raw.service_category || raw.category || '',
   estimated_duration: raw.duration      || raw.estimated_duration || '',
   warranty_period:    raw.warranty      || raw.warranty_period,
+  image_url:          raw.image_url     || raw.image,
   image:              raw.image_url     || raw.image,
   created_at:         raw.created_at,
 });
