@@ -73,6 +73,15 @@ class Settings(BaseSettings):
     AWS_SECRET_ACCESS_KEY: str = ""
     SES_SENDER_EMAIL: str      = ""
 
+    # ── Admin account model ───────────────────────────────────────────────────
+    # All admin emails must end with @ADMIN_DOMAIN. Enforced at runtime.
+    # Set in .env — never commit real values.
+    ADMIN_SUPER_EMAIL:    str = ""
+    ADMIN_SUPER_PASSWORD: str = ""
+    ADMIN_SUPER_FULLNAME: str = "BlueTech Super Admin"
+    ADMIN_DOMAIN:         str = "fixit-bluetechnology.co.ke"
+    ADMIN_MAX_ACCOUNTS:   int = 3
+
     # ── Computed helpers ──────────────────────────────────────────────────────
     @property
     def cors_origins_list(self) -> list[str]:

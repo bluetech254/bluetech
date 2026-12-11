@@ -32,6 +32,7 @@ from places.router import router as places_router
 from points.router import router as points_router
 from products.router import router as products_router
 from services_catalog.router import router as services_router
+from reviews.router import router as reviews_router
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -128,6 +129,7 @@ app.include_router(mpesa_router)       # M-Pesa Daraja — default payment provi
 app.include_router(payments_router)    # Paystack — secondary (ready when needed)
 app.include_router(points_router)
 app.include_router(services_router)
+app.include_router(reviews_router)
 app.include_router(delivery_router)
 app.include_router(tracking_router)
 app.include_router(admin_ops_router)
@@ -143,6 +145,8 @@ app.include_router(analytics_router)
 @app.on_event("startup")
 async def on_startup():
     validate_startup()
+    from core.bootstrap import seed_superadmin
+    seed_superadmin()
 
 # ── Health checks ─────────────────────────────────────────────────────────────
 @app.get("/health", tags=["Health"])

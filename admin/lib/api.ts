@@ -67,7 +67,7 @@ export const adminApi = {
       body: JSON.stringify({ current_password, new_password }),
     }),
   listAdmins: () => request<{ data: any[]; count: number }>("/api/v1/admin/auth/list"),
-  createAdmin: (body: { username: string; email: string; full_name: string; password: string; role: string }) =>
+  createAdmin: (body: { email: string; full_name: string; password: string; role: string }) =>
     request("/api/v1/admin/auth/create-admin", { method: "POST", body: JSON.stringify(body) }),
   deactivateAdmin: (id: string) => request(`/api/v1/admin/auth/deactivate/${id}`, { method: "PUT" }),
   toggleUserActive: (id: string, is_active: boolean) =>
@@ -169,6 +169,8 @@ export const adminApi = {
     request<any>(`/api/v1/daily/report/${date}`, { method: "PATCH", body: JSON.stringify(body) }),
   dailyLockReport:  (date: string) =>
     request<any>(`/api/v1/daily/report/${date}/lock`, { method: "POST" }),
+  dailyUnlockReport: (date: string, reason: string) =>
+    request<any>(`/api/v1/daily/report/${date}/unlock`, { method: "POST", body: JSON.stringify({ reason }) }),
   dailyEod:         (date: string) =>
     request<any>(`/api/v1/daily/report/${date}/eod`),
   dailyGetClicks:   (date: string) =>

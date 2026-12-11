@@ -11,7 +11,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from admin_auth.dependencies import get_current_admin
+from admin_auth.dependencies import get_current_admin, require_role
 from daily import service
 from daily.models import (
     DailyReportUpdate,
@@ -19,6 +19,7 @@ from daily.models import (
     LeadCreate,
     LeadStatusUpdate,
     LogisticsCreate,
+    UnlockReportRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,14 +58,30 @@ def update_report(date_str: str, payload: DailyReportUpdate, admin: dict = Depen
 
 
 @router.post("/report/{date_str}/lock")
-def lock_report(date_str: str, admin: dict = Depends(get_current_admin)):
-    """Lock (close) a day. Admin only."""
+def lock_report(date_str: str, admin: dict = Depends(require_role("admin", "superadmin"))):
+    """Lock (close) a day. Admin or superadmin only."""
     try:
         return service.lock_report(_date(date_str), admin)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"lock_report failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/report/{date_str}/unlock")
+def unlock_report(
+    date_str: str,
+    payload: UnlockReportRequest,
+    admin: dict = Depends(require_role("superadmin")),
+):
+    """Unlock a closed day. Superadmin only. Requires a reason."""
+    try:
+        return service.unlock_report(_date(date_str), admin, payload.reason)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"unlock_report failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -125,7 +142,7 @@ def update_lead(lead_id: str, payload: LeadStatusUpdate, date_str: str, admin: d
 
 
 @router.delete("/leads/{lead_id}")
-def delete_lead(lead_id: str, date_str: str, admin: dict = Depends(get_current_admin)):
+def delete_lead(lead_id: str, date_str: str, admin: dict = Depends(require_role("admin", "superadmin"))):
     try:
         service.delete_lead(lead_id, _date(date_str))
         return {"status": "deleted"}
@@ -157,7 +174,7 @@ def add_logistics(date_str: str, payload: LogisticsCreate, admin: dict = Depends
 
 
 @router.delete("/logistics/{entry_id}")
-def delete_logistics(entry_id: str, date_str: str, admin: dict = Depends(get_current_admin)):
+def delete_logistics(entry_id: str, date_str: str, admin: dict = Depends(require_role("admin", "superadmin"))):
     try:
         service.delete_logistics(entry_id, _date(date_str))
         return {"status": "deleted"}
@@ -189,7 +206,7 @@ def add_expense(date_str: str, payload: ExpenseCreate, admin: dict = Depends(get
 
 
 @router.delete("/expenses/{expense_id}")
-def delete_expense(expense_id: str, date_str: str, admin: dict = Depends(get_current_admin)):
+def delete_expense(expense_id: str, date_str: str, admin: dict = Depends(require_role("admin", "superadmin"))):
     try:
         service.delete_expense(expense_id, _date(date_str))
         return {"status": "deleted"}

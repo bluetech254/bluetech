@@ -1,13 +1,16 @@
 """
 admin_auth/dependencies.py — FastAPI dependencies for admin authentication.
 
-Two dependencies:
+Three dependencies:
   get_current_admin   — requires a valid admin JWT, raises 401 if missing/invalid
-  require_superadmin  — additionally enforces role == 'superadmin'
+  require_superadmin  — enforces role == 'superadmin'
+  require_role(*roles)— factory that enforces role is one of the given values
 
 The type='admin' check blocks client tokens from being used on admin
 endpoints — a client JWT will always be rejected here even if valid.
 """
+from __future__ import annotations
+
 from core.security import decode_token
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -49,3 +52,25 @@ def require_superadmin(
     if admin.get("role") != "superadmin":
         raise HTTPException(status_code=403, detail="Superadmin access required")
     return admin
+
+
+def require_role(*roles: str):
+    """
+    Factory: returns a FastAPI dependency that enforces the caller's role
+    is one of the given values.
+
+    Usage:
+        @router.post("/lock")
+        def lock(admin = Depends(require_role("admin", "superadmin"))): ...
+
+        @router.post("/unlock")
+        def unlock(admin = Depends(require_role("superadmin"))): ...
+    """
+    def _dep(admin: dict = Depends(get_current_admin)) -> dict:
+        if admin.get("role") not in roles:
+            raise HTTPException(
+                status_code=403,
+                detail=f"This action requires one of these roles: {', '.join(roles)}",
+            )
+        return admin
+    return _dep

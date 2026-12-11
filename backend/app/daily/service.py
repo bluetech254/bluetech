@@ -1,12 +1,19 @@
 """
 daily/service.py — Business logic for the Daily Ops & EOD module.
+
+v2 changes:
+- All date boundary comparisons use Africa/Nairobi (EAT) timezone
+- EOD aggregation uses indexed date filters (not Python-side filtering)
+- Bookings filter on paid_at (not updated_at)
+- Audit log written on every mutation
+- Unlock Day function added (superadmin only — enforced in router)
 """
 from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta
 from typing import Optional
-from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from core.db import db
 from daily.models import (
@@ -21,6 +28,8 @@ from daily.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+EAT = ZoneInfo("Africa/Nairobi")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -39,6 +48,19 @@ def _serialize(obj):
 def _assert_open(report: dict):
     if report.get("status") == "closed":
         raise ValueError("This day has been locked and cannot be modified.")
+
+
+def _write_audit(report_id: str, admin_id: Optional[str], action: str, payload: dict = None):
+    """Append a row to daily_audit_log. Non-fatal on error."""
+    try:
+        db.table("daily_audit_log").insert({
+            "report_id": report_id,
+            "admin_id":  admin_id,
+            "action":    action,
+            "payload":   payload or {},
+        }).execute()
+    except Exception as exc:
+        logger.warning(f"Audit log write failed ({action}): {exc}")
 
 
 # ── Report: get or create ─────────────────────────────────────────────────────
@@ -113,6 +135,24 @@ def lock_report(report_date: date, admin: dict) -> dict:
         "updated_at": datetime.utcnow().isoformat(),
     }).eq("report_date", str(report_date)).execute()
 
+    _write_audit(report["id"], admin["admin_id"], "lock")
+    return get_or_create_report(report_date)
+
+
+def unlock_report(report_date: date, admin: dict, reason: str) -> dict:
+    """Unlock a closed day. Superadmin only — enforced in router."""
+    report = get_or_create_report(report_date)
+    if report.get("status") != "closed":
+        raise ValueError("Day is not locked.")
+
+    db.table("daily_reports").update({
+        "status":     "open",
+        "closed_by":  None,
+        "closed_at":  None,
+        "updated_at": datetime.utcnow().isoformat(),
+    }).eq("report_date", str(report_date)).execute()
+
+    _write_audit(report["id"], admin["admin_id"], "unlock", {"reason": reason})
     return get_or_create_report(report_date)
 
 
@@ -151,6 +191,9 @@ def add_leads(report_date: date, payload: LeadCreate) -> list:
         if r.data:
             created.append(r.data[0] if isinstance(r.data, list) else r.data)
 
+    _write_audit(report["id"], None, "add_lead", {
+        "channel": payload.channel, "source": payload.source, "quantity": payload.quantity,
+    })
     return _serialize(created)
 
 
@@ -170,6 +213,7 @@ def update_lead(lead_id: str, payload: LeadStatusUpdate, report_date: date) -> d
         updates["sale_detail"] = payload.sale_detail
 
     db.table("daily_leads").update(updates).eq("id", lead_id).execute()
+    _write_audit(report["id"], None, "update_lead", {"lead_id": lead_id, **updates})
 
     resp = db.table("daily_leads").select("*").eq("id", lead_id).execute()
     row = resp.data[0] if isinstance(resp.data, list) else resp.data
@@ -180,6 +224,7 @@ def delete_lead(lead_id: str, report_date: date):
     report = get_or_create_report(report_date)
     _assert_open(report)
     db.table("daily_leads").delete().eq("id", lead_id).execute()
+    _write_audit(report["id"], None, "delete_lead", {"lead_id": lead_id})
 
 
 # ── Logistics ─────────────────────────────────────────────────────────────────
@@ -199,7 +244,6 @@ def add_logistics(report_date: date, payload: LogisticsCreate) -> dict:
     if payload.fulfillment_by not in {"us", "not_us"}:
         raise ValueError("fulfillment_by must be 'us' or 'not_us'")
 
-    # Resolve zone name from delivery_zones table
     zresp = db.table("delivery_zones").select("zone_name").eq("id", payload.zone_id).execute()
     if not zresp.data:
         raise ValueError("Zone not found")
@@ -220,6 +264,9 @@ def add_logistics(report_date: date, payload: LogisticsCreate) -> dict:
     if r.error:
         raise RuntimeError(f"Failed to add logistics: {r.error}")
 
+    _write_audit(report["id"], None, "add_logistics", {
+        "movement_type": payload.movement_type, "zone": zone_name, "quantity": payload.quantity,
+    })
     return _serialize(r.data[0] if isinstance(r.data, list) else r.data)
 
 
@@ -227,6 +274,7 @@ def delete_logistics(entry_id: str, report_date: date):
     report = get_or_create_report(report_date)
     _assert_open(report)
     db.table("daily_logistics").delete().eq("id", entry_id).execute()
+    _write_audit(report["id"], None, "delete_logistics", {"entry_id": entry_id})
 
 
 # ── Expenses ──────────────────────────────────────────────────────────────────
@@ -257,6 +305,9 @@ def add_expense(report_date: date, payload: ExpenseCreate, admin: dict) -> dict:
     if r.error:
         raise RuntimeError(f"Failed to add expense: {r.error}")
 
+    _write_audit(report["id"], admin["admin_id"], "add_expense", {
+        "vendor": payload.vendor, "amount": payload.amount, "method": payload.payment_method,
+    })
     return _serialize(r.data[0] if isinstance(r.data, list) else r.data)
 
 
@@ -264,61 +315,63 @@ def delete_expense(expense_id: str, report_date: date):
     report = get_or_create_report(report_date)
     _assert_open(report)
     db.table("daily_expenses").delete().eq("id", expense_id).execute()
+    _write_audit(report["id"], None, "delete_expense", {"expense_id": expense_id})
 
 
 # ── EOD Aggregation ───────────────────────────────────────────────────────────
 
 def get_eod_snapshot(report_date: date) -> dict:
     """
-    Full EOD snapshot for a date. Aggregates from:
-    - orders (sales, collection by method, unpaid)
-    - daily_expenses
-    - daily_leads
-    - daily_logistics
-    - daily_reports (cash drawer)
+    Full EOD snapshot for a date. All date boundaries use Africa/Nairobi (EAT).
+    Orders and bookings are filtered at the DB level using indexed date columns,
+    not fetched in full and filtered in Python.
     """
     report = get_or_create_report(report_date)
     date_str = str(report_date)
 
-    # ── Sales from orders ─────────────────────────────────────────────────────
+    # EAT day boundaries as UTC timestamps for filtering
+    # report_date is already an EAT calendar date (stored as DATE, no TZ)
+    # We want: WHERE (created_at AT TIME ZONE 'Africa/Nairobi')::date = report_date
+    # Supabase/PostgREST doesn't support AT TIME ZONE in .eq() filters, so we
+    # compute the UTC window for the EAT day and use gte/lt.
+    from datetime import timezone
+    eat_midnight        = datetime(report_date.year, report_date.month, report_date.day,
+                                   0, 0, 0, tzinfo=EAT)
+    eat_midnight_utc    = eat_midnight.astimezone(timezone.utc).isoformat()
+    eat_next_day        = eat_midnight + timedelta(days=1)
+    eat_next_day_utc    = eat_next_day.astimezone(timezone.utc).isoformat()
+
+    # ── Sales from orders (indexed on created_at) ─────────────────────────────
     orders_resp = db.table("orders").select(
         "id, full_name, total_amount, payment_method, payment_status, payment_receipt, created_at, points_discount"
-    ).execute()
+    ).gte("created_at", eat_midnight_utc).lt("created_at", eat_next_day_utc).execute()
 
-    all_orders = orders_resp.data or []
-
-    # Filter to today's orders
-    today_orders = [
-        o for o in all_orders
-        if str(o.get("created_at", ""))[:10] == date_str
-    ]
-
-    paid_orders    = [o for o in today_orders if o.get("payment_status") == "paid"]
-    unpaid_orders  = [o for o in today_orders if o.get("payment_status") != "paid"]
+    today_orders  = orders_resp.data or []
+    paid_orders   = [o for o in today_orders if o.get("payment_status") == "paid"]
+    unpaid_orders = [o for o in today_orders if o.get("payment_status") != "paid"]
 
     total_sales    = sum(float(o.get("total_amount") or 0) for o in paid_orders)
     total_discount = sum(float(o.get("points_discount") or 0) for o in paid_orders)
-
     cash_in   = sum(float(o.get("total_amount") or 0) for o in paid_orders if o.get("payment_method") == "cash")
     card_in   = sum(float(o.get("total_amount") or 0) for o in paid_orders if o.get("payment_method") == "card")
-    online_in = sum(float(o.get("total_amount") or 0) for o in paid_orders if o.get("payment_method") in ("mpesa", "transfer", "online"))
+    online_in = sum(float(o.get("total_amount") or 0) for o in paid_orders
+                    if o.get("payment_method") in ("mpesa", "transfer", "online"))
 
-    # Also include booking payments for the day
+    # ── Booking payments (indexed on paid_at) ─────────────────────────────────
     bookings_resp = db.table("bookings").select(
-        "id, customer_name, final_cost, estimated_cost, final_payment_status, final_payment_method, final_payment_receipt, updated_at, commitment_fee"
-    ).execute()
+        "id, customer_name, final_cost, estimated_cost, final_payment_status, "
+        "final_payment_method, final_payment_receipt, paid_at, commitment_fee"
+    ).gte("paid_at", eat_midnight_utc).lt("paid_at", eat_next_day_utc).execute()
 
-    all_bookings = bookings_resp.data or []
     today_paid_bookings = [
-        b for b in all_bookings
-        if str(b.get("updated_at", ""))[:10] == date_str
-        and b.get("final_payment_status") == "paid"
+        b for b in (bookings_resp.data or [])
+        if b.get("final_payment_status") == "paid"
     ]
 
     for b in today_paid_bookings:
-        amt = float(b.get("final_cost") or b.get("estimated_cost") or 0)
+        amt        = float(b.get("final_cost") or b.get("estimated_cost") or 0)
         commitment = float(b.get("commitment_fee") or 0)
-        balance = max(0.0, amt - commitment)
+        balance    = max(0.0, amt - commitment)
         total_sales += balance
         method = b.get("final_payment_method", "")
         if method == "cash":
@@ -329,11 +382,11 @@ def get_eod_snapshot(report_date: date) -> dict:
             online_in += balance
 
     # ── Expenses ──────────────────────────────────────────────────────────────
-    expenses = list_expenses(report_date)
-    total_expenses     = sum(float(e.get("amount") or 0) for e in expenses)
-    cash_expenses      = sum(float(e.get("amount") or 0) for e in expenses if e.get("payment_method") == "cash")
-    card_expenses      = sum(float(e.get("amount") or 0) for e in expenses if e.get("payment_method") == "card")
-    transfer_expenses  = sum(float(e.get("amount") or 0) for e in expenses if e.get("payment_method") == "transfer")
+    expenses          = list_expenses(report_date)
+    total_expenses    = sum(float(e.get("amount") or 0) for e in expenses)
+    cash_expenses     = sum(float(e.get("amount") or 0) for e in expenses if e.get("payment_method") == "cash")
+    card_expenses     = sum(float(e.get("amount") or 0) for e in expenses if e.get("payment_method") == "card")
+    transfer_expenses = sum(float(e.get("amount") or 0) for e in expenses if e.get("payment_method") == "transfer")
 
     # ── Cash drawer equation ──────────────────────────────────────────────────
     opening_cash  = float(report.get("opening_cash") or 0)
@@ -342,15 +395,14 @@ def get_eod_snapshot(report_date: date) -> dict:
     variance      = counted_cash - expected_cash
 
     # ── Leads ─────────────────────────────────────────────────────────────────
-    leads = list_leads(report_date)
-    total_leads  = len(leads)
-    closed_leads = [l for l in leads if l.get("status") == "closed"]
+    leads         = list_leads(report_date)
+    total_leads   = len(leads)
+    closed_leads  = [l for l in leads if l.get("status") == "closed"]
     pending_leads = [l for l in leads if l.get("status") == "pending"]
-    lost_leads   = [l for l in leads if l.get("status") == "lost"]
-    sched_leads  = [l for l in leads if l.get("status") == "scheduled"]
-    conversion   = round((len(closed_leads) / total_leads * 100), 1) if total_leads > 0 else 0.0
+    lost_leads    = [l for l in leads if l.get("status") == "lost"]
+    sched_leads   = [l for l in leads if l.get("status") == "scheduled"]
+    conversion    = round((len(closed_leads) / total_leads * 100), 1) if total_leads > 0 else 0.0
 
-    # Linked sales: closed leads that have an invoice_id
     linked_invoice_ids = [l["invoice_id"] for l in closed_leads if l.get("invoice_id")]
     linked_sales = sum(
         float(o.get("total_amount") or 0)
@@ -358,10 +410,9 @@ def get_eod_snapshot(report_date: date) -> dict:
         if str(o.get("id")) in linked_invoice_ids
     )
 
-    # Channel breakdown
     channel_breakdown: dict = {}
     for lead in leads:
-        ch = lead.get("channel", "unknown")
+        ch  = lead.get("channel", "unknown")
         src = lead.get("source") or "direct"
         if ch not in channel_breakdown:
             channel_breakdown[ch] = {"total": 0, "sources": {}}
@@ -369,37 +420,29 @@ def get_eod_snapshot(report_date: date) -> dict:
         channel_breakdown[ch]["sources"][src] = channel_breakdown[ch]["sources"].get(src, 0) + 1
 
     # ── Logistics ─────────────────────────────────────────────────────────────
-    logistics = list_logistics(report_date)
-    pickups    = [l for l in logistics if l.get("movement_type") == "pickup"]
-    deliveries = [l for l in logistics if l.get("movement_type") == "delivery"]
-
-    pickup_us     = sum(l.get("quantity", 1) for l in pickups if l.get("fulfillment_by") == "us")
-    pickup_notus  = sum(l.get("quantity", 1) for l in pickups if l.get("fulfillment_by") == "not_us")
-    delivery_us   = sum(l.get("quantity", 1) for l in deliveries if l.get("fulfillment_by") == "us")
-    delivery_notus= sum(l.get("quantity", 1) for l in deliveries if l.get("fulfillment_by") == "not_us")
-
-    # Zone breakdown
-    zone_breakdown: dict = {}
-    for entry in logistics:
-        key = (entry.get("movement_type"), entry.get("zone_name"))
-        zone_breakdown[str(key)] = zone_breakdown.get(str(key), 0) + entry.get("quantity", 1)
+    logistics    = list_logistics(report_date)
+    pickups      = [l for l in logistics if l.get("movement_type") == "pickup"]
+    deliveries   = [l for l in logistics if l.get("movement_type") == "delivery"]
+    pickup_us    = sum(l.get("quantity", 1) for l in pickups    if l.get("fulfillment_by") == "us")
+    pickup_notus = sum(l.get("quantity", 1) for l in pickups    if l.get("fulfillment_by") == "not_us")
+    deliv_us     = sum(l.get("quantity", 1) for l in deliveries if l.get("fulfillment_by") == "us")
+    deliv_notus  = sum(l.get("quantity", 1) for l in deliveries if l.get("fulfillment_by") == "not_us")
 
     return {
         "report":        report,
         "report_date":   date_str,
         # Sales
-        "total_sales":   round(total_sales, 2),
-        "total_discount":round(total_discount, 2),
-        "bill_count":    len(paid_orders) + len(today_paid_bookings),
-        "cash_in":       round(cash_in, 2),
-        "card_in":       round(card_in, 2),
-        "online_in":     round(online_in, 2),
-        "grand_total":   round(cash_in + card_in + online_in, 2),
-        # Payments ledger
-        "paid_orders":   _serialize(paid_orders),
-        "paid_bookings": _serialize(today_paid_bookings),
-        # Unpaid
-        "unpaid_orders": _serialize(unpaid_orders),
+        "total_sales":    round(total_sales, 2),
+        "total_discount": round(total_discount, 2),
+        "bill_count":     len(paid_orders) + len(today_paid_bookings),
+        "cash_in":        round(cash_in, 2),
+        "card_in":        round(card_in, 2),
+        "online_in":      round(online_in, 2),
+        "grand_total":    round(cash_in + card_in + online_in, 2),
+        # Ledgers
+        "paid_orders":    _serialize(paid_orders),
+        "paid_bookings":  _serialize(today_paid_bookings),
+        "unpaid_orders":  _serialize(unpaid_orders),
         # Expenses
         "expenses":           expenses,
         "total_expenses":     round(total_expenses, 2),
@@ -413,23 +456,23 @@ def get_eod_snapshot(report_date: date) -> dict:
         "variance":      round(variance, 2),
         # Leads
         "leads": {
-            "total":      total_leads,
-            "closed":     len(closed_leads),
-            "pending":    len(pending_leads),
-            "lost":       len(lost_leads),
-            "scheduled":  len(sched_leads),
-            "conversion": conversion,
+            "total":        total_leads,
+            "closed":       len(closed_leads),
+            "pending":      len(pending_leads),
+            "lost":         len(lost_leads),
+            "scheduled":    len(sched_leads),
+            "conversion":   conversion,
             "linked_sales": round(linked_sales, 2),
-            "by_channel": channel_breakdown,
+            "by_channel":   channel_breakdown,
         },
         # Logistics
         "logistics": {
-            "pickups_total":    sum(l.get("quantity", 1) for l in pickups),
-            "pickups_us":       pickup_us,
-            "pickups_not_us":   pickup_notus,
-            "deliveries_total": sum(l.get("quantity", 1) for l in deliveries),
-            "deliveries_us":    delivery_us,
-            "deliveries_not_us":delivery_notus,
-            "entries":          logistics,
+            "pickups_total":     sum(l.get("quantity", 1) for l in pickups),
+            "pickups_us":        pickup_us,
+            "pickups_not_us":    pickup_notus,
+            "deliveries_total":  sum(l.get("quantity", 1) for l in deliveries),
+            "deliveries_us":     deliv_us,
+            "deliveries_not_us": deliv_notus,
+            "entries":           logistics,
         },
     }

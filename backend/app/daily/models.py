@@ -62,3 +62,9 @@ class ExpenseCreate(BaseModel):
     bill_ref:       Optional[str] = None
     payment_method: str
     amount:         float = Field(gt=0)
+
+
+# ── Unlock ────────────────────────────────────────────────────────────────────
+
+class UnlockReportRequest(BaseModel):
+    reason: str = Field(..., min_length=5, max_length=500)

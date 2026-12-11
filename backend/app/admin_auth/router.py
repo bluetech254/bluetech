@@ -1,14 +1,18 @@
 """
 admin_auth/router.py — All admin authentication HTTP routes.
 
-Rate limiting on /login (5/minute).
-All business logic delegated to admin_auth/service.py.
-Superadmin-only endpoints enforce role via require_superadmin dependency.
+v2 changes:
+- Login accepts email (not username)
+- Domain validation enforced in service layer
+- Account cap and superadmin uniqueness enforced in service layer
+- require_role() dependency used for fine-grained route gating
 """
+from __future__ import annotations
+
 import logging
 
 from admin_auth import service
-from admin_auth.dependencies import get_current_admin, require_superadmin
+from admin_auth.dependencies import get_current_admin, require_role, require_superadmin
 from admin_auth.models import (
     AdminChangePasswordRequest,
     AdminCreateRequest,
@@ -32,8 +36,9 @@ router = APIRouter(prefix="/api/v1/admin/auth", tags=["Admin Authentication"])
 @limiter.limit("5/minute")
 def admin_login(request: Request, body: AdminLoginRequest):
     """
-    Admin-only login. Returns 8-hour JWT with role claim.
-    Generic error — does not reveal whether username exists.
+    Admin login via email + password. Returns 8-hour JWT with role claim.
+    Email must belong to the configured admin domain.
+    Generic error — does not reveal whether the email exists.
     """
     try:
         return service.admin_login(body)
@@ -61,7 +66,7 @@ def get_me(admin: dict = Depends(get_current_admin)):
 def logout(admin: dict = Depends(get_current_admin)):
     """
     Stateless JWT logout — instructs the client to discard the token.
-    Logs the event server-side for audit purposes.
+    Logs the event server-side.
     """
     logger.info(f"Admin logout: {admin.get('username')} ({admin.get('admin_id')})")
     log_action(admin, "admin.logout", f"admin:{admin.get('admin_id')}")
@@ -71,7 +76,10 @@ def logout(admin: dict = Depends(get_current_admin)):
 # ── Change password ───────────────────────────────────────────────────────────
 
 @router.post("/change-password")
-def change_password(body: AdminChangePasswordRequest, admin: dict = Depends(get_current_admin)):
+def change_password(
+    body: AdminChangePasswordRequest,
+    admin: dict = Depends(get_current_admin),
+):
     """Change own admin password. Requires current password verification."""
     try:
         return service.change_password(admin["admin_id"], body, admin)
@@ -85,8 +93,15 @@ def change_password(body: AdminChangePasswordRequest, admin: dict = Depends(get_
 # ── Create admin (superadmin only) ────────────────────────────────────────────
 
 @router.post("/create-admin")
-def create_admin(body: AdminCreateRequest, admin: dict = Depends(require_superadmin)):
-    """Create a new admin account. Superadmin only."""
+def create_admin(
+    body: AdminCreateRequest,
+    admin: dict = Depends(require_superadmin),
+):
+    """
+    Create a new admin account. Superadmin only.
+    Email must use the @fixit-bluetechnology.co.ke domain.
+    At most 3 active accounts allowed (1 superadmin + 2 admins).
+    """
     try:
         return service.create_admin(body, admin)
     except AuthException as e:
@@ -99,7 +114,10 @@ def create_admin(body: AdminCreateRequest, admin: dict = Depends(require_superad
 # ── Deactivate admin (superadmin only) ────────────────────────────────────────
 
 @router.put("/deactivate/{admin_id}")
-def deactivate_admin(admin_id: str, admin: dict = Depends(require_superadmin)):
+def deactivate_admin(
+    admin_id: str,
+    admin: dict = Depends(require_superadmin),
+):
     """Deactivate an admin account. Superadmin only. Cannot deactivate self."""
     try:
         return service.deactivate_admin(admin_id, admin)
@@ -125,7 +143,11 @@ def list_admins(admin: dict = Depends(require_superadmin)):
 # ── Toggle client user active (any admin) ────────────────────────────────────
 
 @router.put("/users/{user_id}/toggle-active")
-def toggle_user_active(user_id: str, is_active: bool, admin: dict = Depends(get_current_admin)):
+def toggle_user_active(
+    user_id: str,
+    is_active: bool,
+    admin: dict = Depends(get_current_admin),
+):
     """Activate or deactivate a client user account."""
     try:
         return service.toggle_user_active(user_id, is_active, admin)
