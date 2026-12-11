@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# =============================================================================
+# scripts/pre-commit — Git pre-commit hook: block secrets from being committed.
+#
+# INSTALL (run once per developer, from repo root):
+#   cp scripts/pre-commit .git/hooks/pre-commit
+#   chmod +x .git/hooks/pre-commit
+#
+# This script runs automatically before every `git commit`. It scans the staged
+# diff for lines that look like real secret values being added (+ lines only).
+# It blocks the commit if any are found.
+#
+# It does NOT scan untracked files or the working tree — only staged changes.
+# =============================================================================
+
+set -euo pipefail
+
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+FOUND=0
+
+# Extract only added lines from the staged diff (lines starting with +, not ++)
+ADDED_LINES=$(git diff --cached 2>/dev/null | grep '^+' | grep -v '^+++' || true)
+
+if [ -z "$ADDED_LINES" ]; then
+  exit 0
+fi
+
+check() {
+  local pattern="$1"
+  local description="$2"
+
+  if echo "$ADDED_LINES" | grep -qP "$pattern"; then
+    if [ $FOUND -eq 0 ]; then
+      echo ""
+      echo -e "${RED}❌ Commit blocked — possible secret(s) detected in staged changes:${NC}"
+      echo ""
+    fi
+    echo -e "  ${YELLOW}→ $description${NC}"
+    FOUND=$((FOUND + 1))
+  fi
+}
+
+# ── bcrypt hashes ──────────────────────────────────────────────────────────
+# Match a bcrypt hash value: $2b$12$<22-char salt><31-char hash>
+check '\$2b\$1[02]\$[A-Za-z0-9./]{53}' \
+  "bcrypt password hash — never commit a hashed password"
+
+# ── Supabase service role key ──────────────────────────────────────────────
+# Service keys start with "sbp_" and are ~100 chars
+check 'sbp_[a-zA-Z0-9]{40,}' \
+  "Supabase service role key"
+
+# ── Paystack keys ──────────────────────────────────────────────────────────
+check 'sk_(live|test)_[a-zA-Z0-9]{20,}' \
+  "Paystack secret key (sk_live_ or sk_test_)"
+
+# ── JWT tokens (actual encoded token, not the string "JWT_SECRET=") ───────
+# A real JWT is three base64url segments separated by dots
+# Pattern: eyJ... (base64 header) . eyJ... (payload) . <signature>
+check 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' \
+  "Encoded JWT token — do not commit access tokens"
+
+# ── Env assignments with real-looking values ──────────────────────────────
+# Match only lines that look like shell env assignments (KEY=value, optionally
+# preceded by export). Lines that are part of regex strings, code comments,
+# or Markdown code blocks are excluded because they won't match the
+# ^[+](export )?KEY= anchor at the start of an added diff line.
+
+# JWT_SECRET: flag if the value is 32+ hex chars (looks like a real secret)
+check '^[+](export )?JWT_SECRET=[0-9a-f]{32,}$' \
+  "JWT_SECRET appears to contain a real value — use a placeholder in .env.example"
+
+# SUPABASE_SERVICE_KEY: real keys are long base64 strings (not "your_supabase...")
+check '^[+](export )?SUPABASE_SERVICE_KEY=(?!your_)[A-Za-z0-9+/=._-]{40,}$' \
+  "SUPABASE_SERVICE_KEY appears to contain a real value"
+
+# MPESA_PASSKEY: real passkeys are base64 strings, not placeholder text
+check '^[+](export )?MPESA_PASSKEY=(?!your_)[A-Za-z0-9+/=]{30,}$' \
+  "MPESA_PASSKEY appears to contain a real value"
+
+# ADMIN_SUPER_PASSWORD: flag if it looks like a real password (not a placeholder)
+# Placeholders: change_*, replace_*, your_*, <angle-bracket>, CHANGE_ME, blank
+check '^[+](export )?ADMIN_SUPER_PASSWORD=(?!(change_|replace_|your_|CHANGE_ME|<|$))\S{12,}$' \
+  "ADMIN_SUPER_PASSWORD appears to contain a real password — set it in .env only"
+
+# ── Done ───────────────────────────────────────────────────────────────────
+if [ $FOUND -gt 0 ]; then
+  echo ""
+  echo "  Inspect staged changes with:  git diff --cached"
+  echo ""
+  echo "  To bypass (only if you are certain no real secret is present):"
+  echo "    git commit --no-verify"
+  echo ""
+  exit 1
+fi
+
+exit 0
