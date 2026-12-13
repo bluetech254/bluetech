@@ -7,13 +7,32 @@ import Image from "next/image";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "";
 
+/** Turn any FastAPI error body into a human-readable string. */
+function extractError(data: unknown, fallback: string): string {
+  if (!data || typeof data !== "object") return fallback;
+  const d = data as Record<string, unknown>;
+  if (typeof d.detail === "string") return d.detail;
+  if (Array.isArray(d.detail)) {
+    // Pydantic 422: [{msg: "...", loc: [...]}]
+    const msgs = d.detail
+      .map((e: unknown) =>
+        e && typeof e === "object" ? (e as Record<string, unknown>).msg : String(e)
+      )
+      .filter(Boolean)
+      .join(", ");
+    return msgs || fallback;
+  }
+  if (typeof d.message === "string") return d.message;
+  return fallback;
+}
+
 export default function LoginPage() {
   const router = useRouter();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail]           = useState("");
+  const [password, setPassword]     = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [error, setError]           = useState("");
+  const [loading, setLoading]       = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -23,31 +42,30 @@ export default function LoginPage() {
       const res = await fetch(`${API}/api/v1/admin/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ email, password }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail ?? "Invalid username or password");
+        throw new Error(extractError(data, "Invalid email or password"));
       }
 
       const { access_token, admin } = data;
       const session = {
-        id: admin.id,
-        username: admin.username,
-        full_name: admin.full_name,
-        email: admin.email,
-        role: admin.role,
-        token: access_token,
-        exp: Date.now() + 8 * 60 * 60 * 1000,
+        id:         admin.id,
+        username:   admin.username,
+        full_name:  admin.full_name,
+        email:      admin.email,
+        role:       admin.role,
+        token:      access_token,
+        exp:        Date.now() + 8 * 60 * 60 * 1000,
       };
 
-      // Set a JS-readable cookie (no httpOnly — required for static/client-side auth)
       const maxAge = 8 * 60 * 60;
       document.cookie = `admin_session=${encodeURIComponent(JSON.stringify(session))}; path=/; max-age=${maxAge}; SameSite=Lax; Secure`;
 
       router.push("/");
-    } catch (err: any) {
-      setError(err.message ?? "Something went wrong");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setLoading(false);
     }
@@ -74,13 +92,14 @@ export default function LoginPage() {
           )}
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-ink-muted">Username</label>
+            <label className="text-xs font-medium text-ink-muted">Email</label>
             <input
               className="input-field"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="admin_username"
-              autoComplete="username"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@fixit-bluetechnology.co.ke"
+              autoComplete="email"
               required
             />
           </div>
