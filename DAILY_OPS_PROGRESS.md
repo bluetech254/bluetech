@@ -154,3 +154,36 @@ daily module.
 
 Remaining phases: 6 (analytics charts/CSV), 7 (realtime/offline), 9 (staffing
 & shift notes), plus PDF/email EOD delivery and named-driver logistics.
+
+---
+
+## v2 rollout — deployed to prod (server mayday@100.96.139.83)
+
+- All phases 3–9 built and shipped: lead intelligence, expense categories,
+  logistics customers/drivers/SLA dots + per-driver EOD workload, Trends tab
+  (range analytics + SVG charts + attribution waterfall + CSV export), EOD real
+  PDF (reportlab) + email (Resend), archive calendar + day comparison,
+  incidents & shift notes with carry-forward, connection indicator +
+  auto-retry + localStorage write queue.
+- Prod DB aligned via `040`–`044` (new columns/tables, `lost`-compatible lead
+  status check, extended source check, `bookings.paid_at` + trigger/indexes,
+  `branches`, `admins.branch_id/totp_secret`, `daily_audit_log`,
+  `daily_incidents`, `reviews`).
+- Containers rebuilt and restarted: `bluetech-api`, `bluetech-admin`,
+  `bluetech-client` (client rebuild also takes the footer `/go/` tracking and
+  reviews UI live).
+- Live verification: openapi exposes all new daily endpoints; reportlab 4.2.5
+  present; service smoke tests pass against prod DB (EOD+comparison, 14-day
+  analytics returning real sales, incident add/resolve, archive month rows,
+  valid PDF bytes); admin static export contains `/daily` and
+  `/daily/archive`; proxy serves both apps.
+- Server-only build files (`client/Dockerfile`, `client/nginx.conf`) are now
+  tracked in the repo so future syncs cannot drop them.
+
+### Still needs operator action
+- Email delivery is scaffolded but inactive until env vars are added to
+  `~/bluetech/prod/.env` and the api container is restarted:
+  `RESEND_API_KEY`, `EOD_EMAIL_RECIPIENTS` (comma-separated), optional
+  `EOD_EMAIL_FROM` and `AUTOSEND_EOD_EMAIL=1` (auto-send on day lock).
+- Open plan questions (multi-branch rollout, receipt photo storage, admin-role
+  cash visibility) remain deferred by design.
