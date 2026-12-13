@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Lock, Unlock, RefreshCw, Download, Share2, Loader2,
+  Lock, Unlock, RefreshCw, Download, Share2, Loader2, AlertTriangle,
   ShoppingBag, Banknote, CreditCard, Smartphone, Wallet,
   FileText, Users, Truck,
 } from "lucide-react";
-import { formatKES, getSession } from "@/lib/api";
+import { adminApi, formatKES, getSession } from "@/lib/api";
 import type {
   EodSnapshot, EodOrder, EodBooking, Expense,
-  AdminRole,
+  AdminRole, ExpenseCategory,
 } from "../../types";
 import KpiChip from "../shared/KpiChip";
 import StatCard from "../shared/StatCard";
@@ -67,6 +67,8 @@ function EodTable({
 export default function EodTab({ eod, dateStr, loading, onLoad, session, role }: Props) {
   const printRef = useRef<HTMLDivElement>(null);
   const [unlocking, setUnlocking] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [sendingEmail, setSendingEmail] = useState(false);
 
   // Trigger initial load if eod hasn't been fetched yet
   useEffect(() => {
@@ -198,6 +200,41 @@ export default function EodTab({ eod, dateStr, loading, onLoad, session, role }:
           <Download size={13} /> Print / PDF
         </button>
         <button
+          onClick={async () => {
+            setDownloadingPdf(true);
+            try {
+              await adminApi.dailyDownloadEodPdf(dateStr);
+            } catch (e: unknown) {
+              alert(e instanceof Error ? e.message : "PDF download failed");
+            } finally {
+              setDownloadingPdf(false);
+            }
+          }}
+          disabled={downloadingPdf}
+          className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-base-hover border border-base-border hover:border-ink-dim transition-colors disabled:opacity-50"
+        >
+          {downloadingPdf ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+          Download PDF
+        </button>
+        <button
+          onClick={async () => {
+            setSendingEmail(true);
+            try {
+              const r = await adminApi.dailyEmailEod(dateStr);
+              alert(`EOD email sent to: ${(r.recipients ?? []).join(", ")}`);
+            } catch (e: unknown) {
+              alert(e instanceof Error ? e.message : "Email send failed");
+            } finally {
+              setSendingEmail(false);
+            }
+          }}
+          disabled={sendingEmail}
+          className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500/20 transition-colors disabled:opacity-50"
+        >
+          {sendingEmail ? <Loader2 size={13} className="animate-spin" /> : <Share2 size={13} />}
+          Email Report
+        </button>
+        <button
           onClick={handleWhatsApp}
           className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-green-600/20 border border-green-600/30 text-green-400 hover:bg-green-600/30 transition-colors"
         >
@@ -294,6 +331,39 @@ export default function EodTab({ eod, dateStr, loading, onLoad, session, role }:
           </div>
         </div>
 
+        {/* Day-over-day comparison (Phase 8.4) */}
+        {snapshot.comparison && (snapshot.comparison.yesterday || snapshot.comparison.last_week) && (
+          <EodTable
+            title="Day Comparison"
+            columns={["Period", "Total Sales", "Bills", "Leads", "Closed", "Conversion"]}
+          >
+            {(() => {
+              const today = {
+                total_sales: snapshot.total_sales,
+                bill_count: snapshot.bill_count,
+                leads_total: snapshot.leads?.total ?? 0,
+                leads_closed: snapshot.leads?.closed ?? 0,
+                conversion: snapshot.leads?.conversion ?? 0,
+              };
+              const rows: [string, typeof today | null][] = [
+                ["Today", today],
+                ["Yesterday", snapshot.comparison.yesterday],
+                ["Same day last week", snapshot.comparison.last_week],
+              ];
+              return rows.map(([label, p]) => (
+                <tr key={label} className="border-b border-base-border last:border-0">
+                  <td className="px-4 py-2 text-ink font-medium">{label}</td>
+                  <td className="px-4 py-2 text-ink tabular-nums">{p ? formatKES(p.total_sales) : "—"}</td>
+                  <td className="px-4 py-2 text-ink-dim tabular-nums">{p ? p.bill_count : "—"}</td>
+                  <td className="px-4 py-2 text-ink-dim tabular-nums">{p ? p.leads_total : "—"}</td>
+                  <td className="px-4 py-2 text-ink-dim tabular-nums">{p ? p.leads_closed : "—"}</td>
+                  <td className="px-4 py-2 text-ink-dim tabular-nums">{p ? `${p.conversion}%` : "—"}</td>
+                </tr>
+              ));
+            })()}
+          </EodTable>
+        )}
+
         {/* Payments ledger */}
         {((snapshot.paid_orders?.length ?? 0) > 0 || (snapshot.paid_bookings?.length ?? 0) > 0) && (
           <EodTable title="Payments" columns={["Invoice/Order", "Client", "Method", "Amount"]}>
@@ -347,6 +417,30 @@ export default function EodTab({ eod, dateStr, loading, onLoad, session, role }:
             ))}
           </EodTable>
         )}
+
+        {/* Expense by-category breakdown — shown when 2+ distinct categories */}
+        {(() => {
+          const byCategory: Partial<Record<ExpenseCategory, number>> = {};
+          for (const e of snapshot.expenses ?? []) {
+            const cat = (e.category ?? "other") as ExpenseCategory;
+            byCategory[cat] = (byCategory[cat] ?? 0) + parseFloat(String(e.amount || 0));
+          }
+          const entries = Object.entries(byCategory) as [ExpenseCategory, number][];
+          if (entries.length < 2) return null;
+          return (
+            <div className="card p-3 flex flex-wrap gap-2 items-center">
+              <span className="text-xs text-ink-dim font-medium mr-1">By category:</span>
+              {entries.map(([cat, total]) => (
+                <KpiChip
+                  key={cat}
+                  label={cat.charAt(0).toUpperCase() + cat.slice(1)}
+                  value={formatKES(total)}
+                  color="blue"
+                />
+              ))}
+            </div>
+          );
+        })()}
 
         {/* Cash drawer reconciliation */}
         <div className="card p-5">
@@ -462,7 +556,72 @@ export default function EodTab({ eod, dateStr, loading, onLoad, session, role }:
               />
             </div>
           )}
+
+          {/* Per-driver workload (Phase 5) */}
+          {Object.keys(snapshot.logistics?.drivers ?? {}).length > 0 && (
+            <div className="mt-3">
+              <p className="text-xs text-ink-dim mb-1.5 font-medium">Driver workload (fulfilled by us)</p>
+              <div className="space-y-1">
+                {Object.entries(snapshot.logistics!.drivers!).map(([name, d]) => (
+                  <div key={name} className="flex items-center gap-3 text-xs">
+                    <span className="text-blue-400 font-medium min-w-0 truncate">{name}</span>
+                    <span className="text-ink-dim">
+                      pickups {d.pickups} · deliveries {d.deliveries}
+                    </span>
+                    <span className="ml-auto text-ink font-semibold tabular-nums">
+                      {d.pickups + d.deliveries} total
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
+
+        {/* Incidents summary (Phase 9) */}
+        {snapshot.incidents && snapshot.incidents.total > 0 && (
+          <div className="card p-4">
+            <h3 className="text-sm font-bold text-ink mb-3 flex items-center gap-2">
+              <AlertTriangle size={14} /> Incidents
+            </h3>
+            <div className="space-y-1.5">
+              {snapshot.incidents.items.map((inc) => (
+                <div key={inc.id} className="flex items-center gap-3 text-xs">
+                  <span className="text-ink-dim font-mono flex-shrink-0">
+                    {new Date(inc.created_at).toLocaleDateString("en-KE", { day: "2-digit", month: "short" })}
+                  </span>
+                  <span className="capitalize text-ink-dim">{inc.severity}</span>
+                  <span className={`min-w-0 flex-1 truncate ${inc.resolved ? "text-ink-dim line-through" : "text-ink"}`}>
+                    {inc.description}
+                  </span>
+                  <span className={inc.resolved ? "text-green-400" : "text-amber-400"}>
+                    {inc.resolved ? "resolved" : "OPEN"}
+                  </span>
+                </div>
+              ))}
+              {snapshot.incidents.unresolved > 0 && (
+                <p className="text-xs text-amber-400 pt-1">
+                  {snapshot.incidents.unresolved} unresolved — carried forward to tomorrow's operations view.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Shift details (Phase 9) */}
+        {(snapshot.report?.shift_notes || snapshot.report?.staff_on_duty) && (
+          <div className="card p-4">
+            <h3 className="text-sm font-bold text-ink mb-2">Shift Details</h3>
+            {snapshot.report.staff_on_duty && (
+              <p className="text-xs text-ink-dim mb-1">
+                <span className="text-ink font-medium">Staff on duty:</span> {snapshot.report.staff_on_duty}
+              </p>
+            )}
+            {snapshot.report.shift_notes && (
+              <p className="text-xs text-ink-dim whitespace-pre-wrap">{snapshot.report.shift_notes}</p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

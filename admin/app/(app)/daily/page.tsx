@@ -5,7 +5,7 @@ import {
   ChevronLeft, ChevronRight, Lock, Unlock, Loader2, AlertTriangle,
   ClipboardList, Users, Truck, Wallet, FileText, BarChart2, RefreshCw,
 } from "lucide-react";
-import { adminApi, formatKES, getSession } from "@/lib/api";
+import { adminApi, formatKES, getSession, dailyQueueLength, flushDailyQueue } from "@/lib/api";
 
 import type {
   DailyReport, Lead, LogisticsEntry, Expense, EodSnapshot,
@@ -17,12 +17,13 @@ import LeadsTab       from "./components/tabs/LeadsTab";
 import LogisticsTab   from "./components/tabs/LogisticsTab";
 import CashTab        from "./components/tabs/CashTab";
 import EodTab         from "./components/tabs/EodTab";
+import TrendsTab      from "./components/tabs/TrendsTab";
 import TrafficTab     from "./TrafficTab";
 import KpiChip        from "./components/shared/KpiChip";
 
 // ── Tab config ────────────────────────────────────────────────────────────────
 
-type Tab = "operations" | "leads" | "logistics" | "cash" | "eod" | "traffic";
+type Tab = "operations" | "leads" | "logistics" | "cash" | "eod" | "trends" | "traffic";
 
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "operations", label: "Operations", icon: ClipboardList },
@@ -30,7 +31,8 @@ const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "logistics",  label: "Logistics",  icon: Truck         },
   { id: "cash",       label: "Cash",       icon: Wallet        },
   { id: "eod",        label: "EOD Report", icon: FileText      },
-  { id: "traffic",    label: "Traffic",    icon: BarChart2     },
+  { id: "trends",     label: "Trends",     icon: BarChart2      },
+  { id: "traffic",    label: "Traffic",    icon: RefreshCw     },
 ];
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
@@ -59,6 +61,32 @@ export default function DailyOpsPage() {
   const [loading, setLoading] = useState(true);
   const [locking, setLocking] = useState(false);
   const [error,   setError]   = useState("");
+
+  // ── Connection & offline-queue status (Phase 7) ────────────────────────────
+  const [online, setOnline]   = useState(true);
+  const [queued, setQueued]   = useState(0);
+
+  useEffect(() => {
+    const sync = () => {
+      setOnline(typeof navigator === "undefined" ? true : navigator.onLine);
+      setQueued(dailyQueueLength());
+    };
+    sync();
+    const iv = window.setInterval(sync, 5000);
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.clearInterval(iv);
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+
+  const retryFlush = async () => {
+    const flushed = await flushDailyQueue();
+    setQueued(dailyQueueLength());
+    if (flushed > 0) void load(dateStr);
+  };
 
   const session = getSession() as AdminSession | null;
   const role: AdminRole = (session?.role as AdminRole) ?? "admin";
@@ -90,7 +118,7 @@ export default function DailyOpsPage() {
 
   const loadEod = useCallback(async (date: string) => {
     try {
-      const e = await adminApi.dailyEod(date) as EodSnapshot;
+      const e = await adminApi.dailyEod(date, true) as EodSnapshot;
       setEod(e);
     } catch {
       // non-fatal — EOD tab will show a retry button
@@ -196,6 +224,27 @@ export default function DailyOpsPage() {
 
           {/* Right actions */}
           <div className="flex items-center gap-2">
+            {/* Connection / queue status (Phase 7) */}
+            <span
+              className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border ${
+                online
+                  ? "text-green-400 border-green-400/20 bg-green-400/5"
+                  : "text-red-400 border-red-400/20 bg-red-400/5"
+              }`}
+              title={online ? "Connected" : "Offline — writes are queued locally"}
+            >
+              <span className={`w-2 h-2 rounded-full ${online ? "bg-green-400" : "bg-red-400"}`} />
+              {online ? "Live" : "Offline"}
+            </span>
+            {queued > 0 && (
+              <button
+                onClick={() => void retryFlush()}
+                className="flex items-center gap-1.5 text-xs font-semibold text-amber-400 bg-amber-400/10 border border-amber-400/20 px-2.5 py-1.5 rounded-lg"
+                title="Retry queued offline writes"
+              >
+                <AlertTriangle size={13} /> {queued} queued
+              </button>
+            )}
             <button
               onClick={() => load(dateStr)}
               className="p-1.5 rounded-lg hover:bg-base-hover transition-colors"
@@ -283,11 +332,13 @@ export default function DailyOpsPage() {
             {activeTab === "operations" && (
               <OperationsTab
                 report={report}
+                setReport={(r) => setReport(r)}
                 eod={eod}
                 leads={leads}
                 logistics={logistics}
                 expenses={expenses}
                 dateStr={dateStr}
+                locked={locked}
                 role={role}
                 onViewEod={() => setActiveTab("eod")}
                 loadEod={() => loadEod(dateStr)}
@@ -335,6 +386,7 @@ export default function DailyOpsPage() {
               />
             )}
             {activeTab === "traffic" && <TrafficTab />}
+            {activeTab === "trends" && <TrendsTab />}
           </>
         ) : null}
       </div>

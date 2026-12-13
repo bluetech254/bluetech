@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field
 class DailyReportUpdate(BaseModel):
     opening_cash: Optional[float] = None
     counted_cash: Optional[float] = None
+    shift_notes:  Optional[str] = None   # Phase 9 — free-text notes for the shift
+    staff_on_duty: Optional[str] = None  # Phase 9 — who was working
 
 
 # ── Leads ─────────────────────────────────────────────────────────────────────
@@ -37,10 +39,11 @@ class LeadCreate(BaseModel):
 
 
 class LeadStatusUpdate(BaseModel):
-    status:      str
-    invoice_id:  Optional[str] = None
-    phone:       Optional[str] = None
-    sale_detail: Optional[str] = None  # what was sold/booked when closed
+    status:        str
+    invoice_id:    Optional[str] = None
+    phone:         Optional[str] = None
+    sale_detail:   Optional[str] = None  # what was sold/booked when closed
+    follow_up_at:  Optional[str] = None  # ISO timestamp — Phase 3
 
 
 # ── Logistics ─────────────────────────────────────────────────────────────────
@@ -52,9 +55,18 @@ class LogisticsCreate(BaseModel):
     quantity:       int = Field(default=1, ge=1, le=50)
     invoice_id:     Optional[str] = None
     notes:          Optional[str] = None
+    customer_name:  Optional[str] = None
+    customer_phone: Optional[str] = None
+    driver_name:    Optional[str] = None
 
 
 # ── Expenses ──────────────────────────────────────────────────────────────────
+
+VALID_CATEGORIES = {
+    "transport", "supplies", "utilities", "staff",
+    "maintenance", "marketing", "other",
+}
+
 
 class ExpenseCreate(BaseModel):
     vendor:         str
@@ -62,9 +74,25 @@ class ExpenseCreate(BaseModel):
     bill_ref:       Optional[str] = None
     payment_method: str
     amount:         float = Field(gt=0)
+    category:       Optional[str] = None
 
 
 # ── Unlock ────────────────────────────────────────────────────────────────────
 
 class UnlockReportRequest(BaseModel):
     reason: str = Field(..., min_length=5, max_length=500)
+
+
+# ── Incidents (Phase 9) ────────────────────────────────────────────────────────
+
+VALID_SEVERITIES = {"low", "medium", "high"}
+
+
+class IncidentCreate(BaseModel):
+    description: str = Field(..., min_length=3, max_length=500)
+    severity:     Optional[str] = "medium"
+
+
+class IncidentUpdate(BaseModel):
+    resolved:       bool
+    resolution_note: Optional[str] = None

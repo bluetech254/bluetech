@@ -10,12 +10,15 @@ import logging
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 
 from admin_auth.dependencies import get_current_admin, require_role
 from daily import service
 from daily.models import (
     DailyReportUpdate,
     ExpenseCreate,
+    IncidentCreate,
+    IncidentUpdate,
     LeadCreate,
     LeadStatusUpdate,
     LogisticsCreate,
@@ -88,10 +91,10 @@ def unlock_report(
 # ── EOD Snapshot ──────────────────────────────────────────────────────────────
 
 @router.get("/report/{date_str}/eod")
-def get_eod(date_str: str, admin: dict = Depends(get_current_admin)):
-    """Full EOD aggregation snapshot for a date."""
+def get_eod(date_str: str, compare: bool = False, admin: dict = Depends(get_current_admin)):
+    """Full EOD aggregation snapshot for a date. Pass compare=true to include day comparisons."""
     try:
-        return service.get_eod_snapshot(_date(date_str))
+        return service.get_eod_snapshot(_date(date_str), compare=compare)
     except Exception as e:
         logger.error(f"get_eod failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -105,6 +108,110 @@ def get_clicks(date_str: str, admin: dict = Depends(get_current_admin)):
         return lt_service.get_clicks_for_date(_date(date_str))
     except Exception as e:
         logger.error(f"get_clicks failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/archive")
+def get_archive(year: int, month: int, admin: dict = Depends(get_current_admin)):
+    """Return archive summary for a calendar month."""
+    try:
+        return service.get_archive(year, month)
+    except Exception as e:
+        logger.error(f"get_archive failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/analytics")
+def get_analytics(start: str, end: str, admin: dict = Depends(get_current_admin)):
+    """Per-day totals for a date range (Phase 6) plus attribution waterfall."""
+    try:
+        return service.get_analytics(_date(start), _date(end))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"get_analytics failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Incidents (Phase 9) ───────────────────────────────────────────────────────
+
+@router.get("/report/{date_str}/incidents")
+def list_incidents(date_str: str, admin: dict = Depends(get_current_admin)):
+    try:
+        return service.list_incidents(_date(date_str))
+    except Exception as e:
+        logger.error(f"list_incidents failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/report/{date_str}/incidents")
+def add_incident(date_str: str, payload: IncidentCreate, admin: dict = Depends(get_current_admin)):
+    try:
+        return service.add_incident(_date(date_str), payload, admin)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"add_incident failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.patch("/incidents/{incident_id}")
+def update_incident(
+    incident_id: str,
+    payload: IncidentUpdate,
+    date_str: str,
+    admin: dict = Depends(get_current_admin),
+):
+    """Resolve or re-open an incident. ?date_str= identifies the report."""
+    try:
+        return service.update_incident(
+            incident_id, _date(date_str), payload.resolved, payload.resolution_note, admin
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"update_incident failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/incidents/open")
+def open_incidents(admin: dict = Depends(get_current_admin)):
+    """All unresolved incidents across days — carry-forward visibility."""
+    try:
+        return service.list_open_incidents()
+    except Exception as e:
+        logger.error(f"open_incidents failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── EOD PDF + Email (Phase 8) ────────────────────────────────────────────────
+
+@router.get("/report/{date_str}/eod/pdf")
+def eod_pdf(date_str: str, admin: dict = Depends(get_current_admin)):
+    """Download the EOD report as a real PDF."""
+    try:
+        pdf = service.build_eod_pdf(_date(date_str))
+        return Response(
+            content=pdf,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="eod-{date_str}.pdf"'},
+        )
+    except ImportError as e:
+        raise HTTPException(status_code=503, detail=f"PDF rendering unavailable: {e}")
+    except Exception as e:
+        logger.error(f"eod_pdf failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/report/{date_str}/eod/email")
+def eod_email(date_str: str, admin: dict = Depends(require_role("admin", "superadmin"))):
+    """Send the EOD summary email (Resend). Recipients come from env config."""
+    try:
+        return service.send_eod_email(_date(date_str))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"eod_email failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

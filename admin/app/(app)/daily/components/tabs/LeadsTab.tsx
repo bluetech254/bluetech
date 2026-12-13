@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
   Phone, MessageCircle, User, Plus, Trash2, Loader2, CheckCircle2,
+  Calendar, X,
 } from "lucide-react";
 import { adminApi } from "@/lib/api";
 import KpiChip from "../shared/KpiChip";
@@ -22,6 +23,41 @@ interface Props {
   role: AdminRole;
 }
 
+// ── Helpers ───────────────────────────────────────────────────────────────
+
+const SRC_LABEL: Record<LeadSource, string> = {
+  google:      "Google",
+  google_maps: "Google Maps",
+  website:     "Website",
+  instagram:   "Instagram",
+  facebook:    "Facebook",
+  tiktok:      "TikTok",
+  youtube:     "YouTube",
+  threads:     "Threads",
+  referral:    "Referral",
+  other:       "Other",
+  unknown:     "Unknown",
+};
+
+const CH_LABEL: Record<LeadChannel, string> = {
+  call:     "Calls",
+  whatsapp: "WhatsApp",
+  walk_in:  "Walk-in",
+};
+
+const CH_LABEL_SINGULAR: Record<LeadChannel, string> = {
+  call:     "Call",
+  whatsapp: "WhatsApp",
+  walk_in:  "Walk-in",
+};
+
+/** Format an ISO timestamp as "Mon 14:30" */
+function fmtFollowUp(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleDateString("en-KE", { weekday: "short" }) + " " +
+    d.toLocaleTimeString("en-KE", { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
 // ── LeadRow subcomponent ──────────────────────────────────────────────────
 
 interface LeadRowProps {
@@ -34,28 +70,17 @@ interface LeadRowProps {
 }
 
 function LeadRow({ lead, idx, locked, canDelete, onStatus, onDelete }: LeadRowProps) {
-  const srcLabel: Record<LeadSource, string> = {
-    google:      "Google",
-    google_maps: "Google Maps",
-    website:     "Website",
-    instagram:   "Instagram",
-    facebook:    "Facebook",
-    tiktok:      "TikTok",
-    youtube:     "YouTube",
-    threads:     "Threads",
-    referral:    "Referral",
-    other:       "Other",
-    unknown:     "Unknown",
-  };
-  const chLabel: Record<LeadChannel, string> = {
-    call:     "Call",
-    whatsapp: "WhatsApp",
-    walk_in:  "Walk-in",
-  };
-
   const label = lead.source
-    ? `${chLabel[lead.channel]} · ${srcLabel[lead.source]}`
-    : chLabel[lead.channel];
+    ? `${CH_LABEL_SINGULAR[lead.channel]} · ${SRC_LABEL[lead.source as LeadSource] ?? lead.source}`
+    : CH_LABEL_SINGULAR[lead.channel];
+
+  const truncatedNotes =
+    lead.notes && lead.notes.length > 40
+      ? lead.notes.slice(0, 40) + "…"
+      : lead.notes;
+
+  const isOverdue =
+    lead.follow_up_at ? new Date(lead.follow_up_at) < new Date() : false;
 
   return (
     <tr className="border-b border-base-border last:border-0 hover:bg-base-hover/40 transition-colors">
@@ -68,29 +93,51 @@ function LeadRow({ lead, idx, locked, canDelete, onStatus, onDelete }: LeadRowPr
               ? `${lead.customer_name ?? ""}${lead.customer_name && lead.phone ? " · " : ""}${lead.phone ?? ""}`
               : "—"}
           </span>
+          {truncatedNotes && (
+            <span
+              className="text-[11px] text-ink-dim/70 italic"
+              title={lead.notes ?? undefined}
+            >
+              {truncatedNotes}
+            </span>
+          )}
           {lead.sale_detail && (
             <span className="text-[11px] text-green-400/80">{lead.sale_detail}</span>
           )}
         </div>
       </td>
       <td className="px-4 py-2.5">
-        <div className="flex gap-1">
-          {(["pending", "closed", "lost"] as const).map(s => (
+        <div className="flex flex-wrap gap-1 items-center">
+          {(["pending", "closed", "lost", "scheduled"] as const).map(s => (
             <button
               key={s}
               disabled={locked}
               onClick={() => onStatus(s)}
               className={`text-xs px-2 py-0.5 rounded-full border transition-colors ${
                 lead.status === s
-                  ? s === "closed" ? "bg-green-500/20 text-green-400 border-green-500/30"
-                  : s === "lost"   ? "bg-red-500/20 text-red-400 border-red-500/30"
-                                   : "bg-blue-500/20 text-blue-400 border-blue-500/30"
+                  ? s === "closed"    ? "bg-green-500/20 text-green-400 border-green-500/30"
+                  : s === "lost"      ? "bg-red-500/20 text-red-400 border-red-500/30"
+                  : s === "scheduled" ? "bg-amber-500/20 text-amber-400 border-amber-500/30"
+                                      : "bg-blue-500/20 text-blue-400 border-blue-500/30"
                   : "border-base-border text-ink-dim hover:border-ink-dim"
               } disabled:cursor-default`}
             >
               {s.charAt(0).toUpperCase() + s.slice(1)}
             </button>
           ))}
+          {/* Follow-up timestamp chip */}
+          {lead.follow_up_at && lead.status === "scheduled" && (
+            <span
+              className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                isOverdue
+                  ? "bg-red-500/20 text-red-400"
+                  : "bg-amber-500/20 text-amber-400"
+              }`}
+              title={new Date(lead.follow_up_at).toLocaleString("en-KE")}
+            >
+              {fmtFollowUp(lead.follow_up_at)}
+            </span>
+          )}
         </div>
       </td>
       {canDelete && !locked && (
@@ -106,6 +153,8 @@ function LeadRow({ lead, idx, locked, canDelete, onStatus, onDelete }: LeadRowPr
 
 // ── Main component ────────────────────────────────────────────────────────
 
+const ALL_STATUSES: LeadStatus[] = ["pending", "closed", "lost", "scheduled"];
+
 export default function LeadsTab({
   leads, setLeads, dateStr, locked, callbacks, setCallbacks, role,
 }: Props) {
@@ -117,7 +166,51 @@ export default function LeadsTab({
   const [qty, setQty]         = useState(1);
   const [name, setName]       = useState("");
   const [phone, setPhone]     = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteText, setNoteText] = useState("");
   const [adding, setAdding]   = useState(false);
+
+  // ── Filter bar state ────────────────────────────────────────────────
+  const [filterText, setFilterText]       = useState("");
+  const [activeStatuses, setActiveStatuses] = useState<Set<LeadStatus>>(
+    () => new Set(ALL_STATUSES),
+  );
+
+  function toggleStatus(s: LeadStatus) {
+    setActiveStatuses(prev => {
+      const next = new Set(prev);
+      if (next.has(s)) {
+        // Don't deselect last remaining pill
+        if (next.size === 1) return prev;
+        next.delete(s);
+      } else {
+        next.add(s);
+      }
+      return next;
+    });
+  }
+
+  const filtersActive =
+    filterText.trim() !== "" || activeStatuses.size < ALL_STATUSES.length;
+
+  function clearFilters() {
+    setFilterText("");
+    setActiveStatuses(new Set(ALL_STATUSES));
+  }
+
+  // ── Filtered leads ──────────────────────────────────────────────────
+  const filteredLeads = useMemo(() => {
+    const q = filterText.trim().toLowerCase();
+    return leads.filter(l => {
+      const matchesStatus = activeStatuses.has(l.status);
+      if (!matchesStatus) return false;
+      if (!q) return true;
+      return (
+        (l.customer_name ?? "").toLowerCase().includes(q) ||
+        (l.phone ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [leads, filterText, activeStatuses]);
 
   // ── Computed KPIs ───────────────────────────────────────────────────
   const totalLeads   = leads.length;
@@ -138,9 +231,10 @@ export default function LeadsTab({
         quantity: qty,
         customer_name: name || undefined,
         phone: phone || undefined,
+        notes: noteText.trim() || undefined,
       });
       setLeads(prev => [...prev, ...(Array.isArray(rows) ? rows : [rows])]);
-      setName(""); setPhone(""); setQty(1);
+      setName(""); setPhone(""); setQty(1); setNoteText(""); setNoteOpen(false);
     } catch (e: unknown) {
       alert(e instanceof Error ? e.message : "Failed to add lead");
     } finally {
@@ -153,6 +247,11 @@ export default function LeadsTab({
   const [saleDetail, setSaleDetail]   = useState("");
   const [savingClose, setSavingClose] = useState(false);
 
+  // ── Follow-up scheduling modal state ───────────────────────────────
+  const [schedulingLead, setSchedulingLead] = useState<Lead | null>(null);
+  const [followUpDt, setFollowUpDt]         = useState("");
+  const [savingSchedule, setSavingSchedule] = useState(false);
+
   // ── Status update ───────────────────────────────────────────────────
   async function handleStatus(lead: Lead, status: LeadStatus) {
     if (locked) return;
@@ -161,9 +260,23 @@ export default function LeadsTab({
       setSaleDetail(lead.sale_detail ?? "");
       return;
     }
+    if (status === "scheduled") {
+      setSchedulingLead(lead);
+      // Pre-fill with existing follow_up_at converted to datetime-local format
+      if (lead.follow_up_at) {
+        const d = new Date(lead.follow_up_at);
+        const pad = (n: number) => String(n).padStart(2, "0");
+        setFollowUpDt(
+          `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+        );
+      } else {
+        setFollowUpDt("");
+      }
+      return;
+    }
     try {
       const updated = await adminApi.dailyUpdateLead(lead.id, dateStr, { status });
-      setLeads(prev => prev.map(l => l.id === lead.id ? updated : l));
+      setLeads(prev => prev.map(l => l.id === lead.id ? (updated as Lead) : l));
     } catch (e: unknown) {
       alert(e instanceof Error ? e.message : "Failed to update lead");
     }
@@ -177,13 +290,32 @@ export default function LeadsTab({
         status: "closed",
         sale_detail: saleDetail.trim() || undefined,
       });
-      setLeads(prev => prev.map(l => l.id === closingLead.id ? updated : l));
+      setLeads(prev => prev.map(l => l.id === closingLead.id ? (updated as Lead) : l));
       setClosingLead(null);
       setSaleDetail("");
     } catch (e: unknown) {
       alert(e instanceof Error ? e.message : "Failed to close lead");
     } finally {
       setSavingClose(false);
+    }
+  }
+
+  async function confirmSchedule() {
+    if (!schedulingLead || !followUpDt) return;
+    setSavingSchedule(true);
+    try {
+      const isoString = new Date(followUpDt).toISOString();
+      const updated = await adminApi.dailyUpdateLead(schedulingLead.id, dateStr, {
+        status: "scheduled",
+        follow_up_at: isoString,
+      });
+      setLeads(prev => prev.map(l => l.id === schedulingLead.id ? (updated as Lead) : l));
+      setSchedulingLead(null);
+      setFollowUpDt("");
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : "Failed to schedule follow-up");
+    } finally {
+      setSavingSchedule(false);
     }
   }
 
@@ -199,22 +331,36 @@ export default function LeadsTab({
     }
   }
 
-  // ── Group by channel ────────────────────────────────────────────────
-  const groups: Record<string, Lead[]> = {};
-  for (const l of leads) {
-    if (!groups[l.channel]) groups[l.channel] = [];
-    groups[l.channel].push(l);
-  }
+  // ── Group filtered leads by channel ─────────────────────────────────
+  const groups = useMemo(() => {
+    const g: Record<string, Lead[]> = {};
+    for (const l of filteredLeads) {
+      if (!g[l.channel]) g[l.channel] = [];
+      g[l.channel].push(l);
+    }
+    return g;
+  }, [filteredLeads]);
 
-  const channelLabel: Record<LeadChannel, string> = {
-    call:     "Calls",
-    whatsapp: "WhatsApp",
-    walk_in:  "Walk-in",
-  };
+  // Total counts per channel (unfiltered) for "X of Y" display
+  const totalByChannel = useMemo(() => {
+    const t: Record<string, number> = {};
+    for (const l of leads) {
+      t[l.channel] = (t[l.channel] ?? 0) + 1;
+    }
+    return t;
+  }, [leads]);
+
   const channelIcon: Record<LeadChannel, React.ElementType> = {
     call:     Phone,
     whatsapp: MessageCircle,
     walk_in:  User,
+  };
+
+  const statusPillStyle: Record<LeadStatus, string> = {
+    pending:   "bg-blue-500/20 text-blue-400 border-blue-500/30",
+    closed:    "bg-green-500/20 text-green-400 border-green-500/30",
+    lost:      "bg-red-500/20 text-red-400 border-red-500/30",
+    scheduled: "bg-amber-500/20 text-amber-400 border-amber-500/30",
   };
 
   // ── Render ──────────────────────────────────────────────────────────
@@ -296,6 +442,32 @@ export default function LeadsTab({
               Add Lead{qty > 1 ? `s (${qty})` : ""}
             </button>
           </div>
+
+          {/* Collapsible note field */}
+          {!noteOpen ? (
+            <button
+              onClick={() => setNoteOpen(true)}
+              className="mt-2 text-xs text-ink-dim hover:text-ink transition-colors"
+            >
+              Add note +
+            </button>
+          ) : (
+            <div className="mt-3 space-y-1.5">
+              <textarea
+                value={noteText}
+                onChange={e => setNoteText(e.target.value)}
+                placeholder="Optional note for this inquiry…"
+                rows={2}
+                className="input-sm w-full resize-none text-xs"
+              />
+              <button
+                onClick={() => { setNoteOpen(false); setNoteText(""); }}
+                className="text-xs text-ink-dim hover:text-ink transition-colors"
+              >
+                × Hide note
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -309,22 +481,63 @@ export default function LeadsTab({
         <KpiChip label={`${convPct}% Conv.`} value="" color="cyan" />
       </div>
 
+      {/* Filter bar */}
+      {totalLeads > 0 && (
+        <div className="card p-3 flex flex-wrap gap-3 items-center">
+          <input
+            value={filterText}
+            onChange={e => setFilterText(e.target.value)}
+            placeholder="Search name or phone…"
+            className="input-sm w-48"
+          />
+          <div className="flex gap-1.5 items-center">
+            {ALL_STATUSES.map(s => (
+              <button
+                key={s}
+                onClick={() => toggleStatus(s)}
+                className={`text-xs px-2.5 py-0.5 rounded-full border transition-colors ${
+                  activeStatuses.has(s)
+                    ? statusPillStyle[s]
+                    : "border-base-border text-ink-dim opacity-50 hover:opacity-75"
+                }`}
+              >
+                {s.charAt(0).toUpperCase() + s.slice(1)}
+              </button>
+            ))}
+          </div>
+          {filtersActive && (
+            <button
+              onClick={clearFilters}
+              className="ml-auto text-xs text-ink-dim hover:text-ink flex items-center gap-1 transition-colors"
+            >
+              <X size={12} /> Clear filters
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Lead table grouped by channel */}
       {totalLeads === 0 ? (
         <div className="card p-8 text-center text-ink-dim text-sm">No leads logged yet today.</div>
+      ) : Object.keys(groups).length === 0 ? (
+        <div className="card p-8 text-center text-ink-dim text-sm">No leads match the current filters.</div>
       ) : (
         Object.entries(groups).map(([ch, rows]) => {
-          const channel = ch as LeadChannel;
-          const Icon = channelIcon[channel] ?? User;
+          const grpChannel = ch as LeadChannel;
+          const Icon = channelIcon[grpChannel] ?? User;
+          const channelTotal = totalByChannel[ch] ?? rows.length;
+          const showCount = filtersActive && rows.length !== channelTotal;
           return (
             <div key={ch} className="card overflow-hidden">
               <div className="px-4 py-2.5 bg-base-hover border-b border-base-border flex items-center gap-2">
                 <Icon size={14} className="text-ink-dim" />
                 <span className="text-sm font-semibold text-ink">
-                  {channelLabel[channel] ?? ch}
+                  {CH_LABEL[grpChannel] ?? ch}
                 </span>
                 <span className="text-xs text-ink-dim ml-auto">
-                  {rows.length} entr{rows.length === 1 ? "y" : "ies"}
+                  {showCount
+                    ? `${rows.length} of ${channelTotal}`
+                    : `${rows.length} entr${rows.length === 1 ? "y" : "ies"}`}
                 </span>
               </div>
               <table className="w-full text-sm">
@@ -385,6 +598,51 @@ export default function LeadsTab({
                   ? <Loader2 size={13} className="animate-spin" />
                   : <CheckCircle2 size={13} />}
                 Save as Closed
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Follow-up scheduling modal */}
+      {schedulingLead && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="card w-full max-w-sm p-5 space-y-4">
+            <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+              <Calendar size={15} className="text-amber-400" />
+              Schedule Follow-up
+            </h3>
+            <p className="text-xs text-ink-dim">
+              {schedulingLead.customer_name
+                ? `For ${schedulingLead.customer_name}${schedulingLead.phone ? ` · ${schedulingLead.phone}` : ""}`
+                : schedulingLead.phone ?? "Unknown customer"}
+            </p>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs text-ink-dim">Follow-up date &amp; time</label>
+              <input
+                type="datetime-local"
+                value={followUpDt}
+                onChange={e => setFollowUpDt(e.target.value)}
+                className="input-sm w-full"
+                autoFocus
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => { setSchedulingLead(null); setFollowUpDt(""); }}
+                className="btn-ghost text-xs !py-2"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmSchedule}
+                disabled={savingSchedule || !followUpDt}
+                className="btn-primary text-xs !py-2 flex items-center gap-1.5"
+              >
+                {savingSchedule
+                  ? <Loader2 size={13} className="animate-spin" />
+                  : <Calendar size={13} />}
+                Save Schedule
               </button>
             </div>
           </div>

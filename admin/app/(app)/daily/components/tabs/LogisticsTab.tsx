@@ -17,6 +17,20 @@ interface Props {
   role: AdminRole;
 }
 
+// ── SLA dot (Phase 5) ──────────────────────────────────────────────────────
+// Green <3h since logged, amber <8h, red later. Only shown for today's rows —
+// historical entries have no live SLA meaning.
+
+function slaDotClass(dateStr: string, createdAt?: string | null): string | null {
+  if (!createdAt) return null;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  if (dateStr !== todayStr) return null;
+  const ageH = (Date.now() - new Date(createdAt).getTime()) / 36e5;
+  if (ageH < 3) return "bg-green-400";
+  if (ageH < 8) return "bg-amber-400";
+  return "bg-red-400";
+}
+
 // ── Main component ────────────────────────────────────────────────────────
 
 export default function LogisticsTab({
@@ -29,7 +43,15 @@ export default function LogisticsTab({
   const [fulfill, setFulfill] = useState<FulfillmentBy>("us");
   const [zoneId, setZoneId]   = useState("");
   const [qty, setQty]         = useState(1);
+  const [custName, setCustName]     = useState("");
+  const [custPhone, setCustPhone]   = useState("");
+  const [driverName, setDriverName] = useState("");
   const [adding, setAdding]   = useState(false);
+
+  // Previously used driver names → datalist suggestions
+  const knownDrivers = Array.from(
+    new Set(logistics.map(l => l.driver_name).filter(Boolean) as string[])
+  );
 
   // Seed zone selector once zones load
   useEffect(() => {
@@ -55,9 +77,15 @@ export default function LogisticsTab({
         fulfillment_by: fulfill,
         zone_id: zoneId,
         quantity: qty,
+        customer_name: custName.trim() || undefined,
+        customer_phone: custPhone.trim() || undefined,
+        driver_name: driverName.trim() || undefined,
       });
       setLogistics(prev => [...prev, row]);
       setQty(1);
+      setCustName("");
+      setCustPhone("");
+      setDriverName("");
     } catch (e: unknown) {
       alert(e instanceof Error ? e.message : "Failed to add logistics entry");
     } finally {
@@ -143,6 +171,37 @@ export default function LogisticsTab({
                 ))}
               </select>
             </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs text-ink-dim">Driver</label>
+              <input
+                list="bt-drivers"
+                value={driverName}
+                onChange={e => setDriverName(e.target.value)}
+                placeholder="Named driver"
+                className="input-sm w-36"
+              />
+              <datalist id="bt-drivers">
+                {knownDrivers.map(d => <option key={d} value={d} />)}
+              </datalist>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs text-ink-dim">Customer name</label>
+              <input
+                value={custName}
+                onChange={e => setCustName(e.target.value)}
+                placeholder="Optional"
+                className="input-sm w-40"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs text-ink-dim">Customer phone</label>
+              <input
+                value={custPhone}
+                onChange={e => setCustPhone(e.target.value)}
+                placeholder="Optional"
+                className="input-sm w-36"
+              />
+            </div>
             <button
               onClick={handleAdd}
               disabled={adding || !zoneId}
@@ -202,6 +261,15 @@ export default function LogisticsTab({
                         className="flex items-center gap-4 px-4 py-2.5 border-b border-base-border last:border-0 hover:bg-base-hover/30 text-sm"
                       >
                         <span className="text-ink-dim text-xs w-5">{i + 1}</span>
+                        {(() => {
+                          const dot = slaDotClass(dateStr, row.created_at);
+                          return dot ? (
+                            <span
+                              className={`w-2 h-2 rounded-full flex-shrink-0 ${dot}`}
+                              title="Time since logged: green <3h, amber <8h, red 8h+"
+                            />
+                          ) : null;
+                        })()}
                         <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
                           row.fulfillment_by === "us"
                             ? "bg-green-500/15 text-green-400"
@@ -210,6 +278,17 @@ export default function LogisticsTab({
                           {row.fulfillment_by === "us" ? "Us" : "Not Us"}
                         </span>
                         <span className="text-xs text-ink-dim">Qty: {row.quantity ?? 1}</span>
+                        {row.driver_name && (
+                          <span className="text-xs font-medium text-blue-400">
+                            {row.driver_name}
+                          </span>
+                        )}
+                        {row.customer_name && (
+                          <span className="text-xs font-medium text-ink truncate max-w-[10rem]">
+                            {row.customer_name}
+                            {row.customer_phone ? ` · ${row.customer_phone}` : ""}
+                          </span>
+                        )}
                         {row.notes && (
                           <span className="text-xs text-ink-dim italic truncate max-w-xs">
                             {row.notes}

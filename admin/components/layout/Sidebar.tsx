@@ -8,12 +8,13 @@ import Image from "next/image";
 import {
   LayoutGrid, ShoppingBag, Wrench, Package, MapPin,
   Users, Gift, BarChart3, ShieldCheck, LogOut,
-  Cpu, Sun, Moon, ScrollText, ClipboardList, Contact,
+  Cpu, Sun, Moon, ScrollText, ClipboardList, Contact, CalendarDays,
 } from "lucide-react";
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutGrid },
   { href: "/daily", label: "Daily Ops", icon: ClipboardList },
+  { href: "/daily/archive", label: "Report Archive", icon: CalendarDays },
   { href: "/customers", label: "Customers", icon: Contact },
   { href: "/orders", label: "Orders", icon: ShoppingBag },
   { href: "/repairs", label: "Repair Bookings", icon: Wrench },
@@ -68,6 +69,8 @@ export default function Sidebar({ role }: { role?: "admin" | "superadmin" }) {
           const active =
             item.href === "/"
               ? pathname === "/"
+              : item.href === "/daily"
+              ? pathname === "/daily" || (pathname.startsWith("/daily") && !pathname.startsWith("/daily/archive"))
               : pathname.startsWith(item.href) ||
                 (item.href === "/catalogue" && (pathname.startsWith("/products") || pathname.startsWith("/services"))) ||
                 (item.href === "/analytics" && (pathname.startsWith("/revenue") || pathname.startsWith("/transactions")));

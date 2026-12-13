@@ -123,3 +123,34 @@ Migrations applied to prod: `030_daily_ops.sql`, `031_link_tracking.sql`,
 4. **Smoke-test the admin UI end-to-end** with a real admin login: add a lead
    with a new source, view the Customers page, confirm click counts populate
    after the client rebuild.
+
+---
+
+## Daily Ops v2 — build status after Phase 3/4/5/8 session
+
+Landed in the working tree (uncommitted):
+
+- **Phase 3 (Lead Intelligence)** — complete: notes on quick-add, search + status
+  filter bar, follow-up scheduling modal (`status=scheduled` + `follow_up_at`),
+  amber follow-up chip on rows (red when overdue), Upcoming Follow-ups card in
+  Operations tab, backend `follow_up_at` support in `LeadStatusUpdate.update_lead`.
+- **Phase 4 (Cash & Expense power-ups)** — expense `category` (7 types) end-to-end:
+  DB migration `040_cash_expenses.sql`, backend validation, category select +
+  coloured pills + category footer in Cash tab, by-category breakdown in EOD.
+- **Phase 5 (Logistics Intelligence)** — partial: customer name/phone on
+  logistics entries (types, API, backend insert, tab inputs + row display,
+  migration `041_daily_v2_columns.sql`). Named drivers / SLA dot still pending.
+- **Phase 8 (EOD 2.0)** — partial: `/daily/archive` calendar page with day detail
+  panel, backend `/archive` endpoint, sidebar "Report Archive" link, and the
+  day-comparison table (Today / Yesterday / Same day last week) in the EOD tab
+  via `eod?compare=true`. Real PDF export + email delivery still pending.
+
+Verification: `tsc --noEmit` clean for admin; `py_compile` clean for backend
+daily module.
+
+**To go live**, apply to the prod DB (Supabase SQL editor, same as 030–032):
+`040_cash_expenses.sql` and `041_daily_v2_columns.sql`, then rebuild
+`bluetech-api` and `bluetech-admin`.
+
+Remaining phases: 6 (analytics charts/CSV), 7 (realtime/offline), 9 (staffing
+& shift notes), plus PDF/email EOD delivery and named-driver logistics.

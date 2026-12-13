@@ -32,21 +32,108 @@ export function getSession() {
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
-  const res = await fetch(`${BASE}${path}`, {
-    ...options,
-    cache: "no-store",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`${res.status} ${res.statusText}: ${body}`);
+  let lastError: Error | null = null;
+  // Auto-retry transient network failures (Phase 7) — 3 attempts, short backoff.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(`${BASE}${path}`, {
+        ...options,
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...options.headers,
+        },
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new Error(`${res.status} ${res.statusText}: ${body}`);
+      }
+      if (res.status === 204) return undefined as T;
+      return res.json();
+    } catch (e: unknown) {
+      lastError = e instanceof Error ? e : new Error(String(e));
+      const transient = !(lastError.message || "").trim().match(/^\d{3}/);
+      if (!transient || attempt === 2) break;
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
   }
-  if (res.status === 204) return undefined as T;
-  return res.json();
+  throw lastError ?? new Error("Request failed");
+}
+
+// ── Offline write queue (Phase 7) ────────────────────────────────────────────
+// Daily-Ops mutations that fail because the browser is offline are queued in
+// localStorage and flushed when connectivity returns. Read-only requests are
+// never queued.
+
+const QUEUE_KEY = "bt_daily_write_queue";
+
+type QueuedWrite = { path: string; method: string; body?: string };
+
+function readQueue(): QueuedWrite[] {
+  try {
+    return JSON.parse(localStorage.getItem(QUEUE_KEY) ?? "[]") as QueuedWrite[];
+  } catch {
+    return [];
+  }
+}
+
+function writeQueue(q: QueuedWrite[]) {
+  try {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-50)));
+  } catch {
+    /* storage full or unavailable — drop silently */
+  }
+}
+
+function enqueueDailyWrite(path: string, options: RequestInit) {
+  const q = readQueue();
+  q.push({ path, method: options.method ?? "POST", body: typeof options.body === "string" ? options.body : undefined });
+  writeQueue(q);
+}
+
+export function dailyQueueLength(): number {
+  return readQueue().length;
+}
+
+export async function flushDailyQueue(): Promise<number> {
+  const q = readQueue();
+  if (!q.length) return 0;
+  const remaining: QueuedWrite[] = [];
+  let flushed = 0;
+  for (const item of q) {
+    try {
+      await request(item.path, { method: item.method, body: item.body });
+      flushed++;
+    } catch {
+      remaining.push(item);
+    }
+  }
+  writeQueue(remaining);
+  return flushed;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    void flushDailyQueue();
+  });
+}
+
+// Daily-Ops mutations route through this wrapper so offline writes queue.
+async function dailyMutation<T>(path: string, options: RequestInit): Promise<T> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    enqueueDailyWrite(path, options);
+    throw new Error("You are offline — the change was queued and will sync when back online.");
+  }
+  try {
+    return await request<T>(path, options);
+  } catch (e) {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      enqueueDailyWrite(path, options);
+      throw new Error("Connection lost — the change was queued and will sync when back online.");
+    }
+    throw e;
+  }
 }
 
 const qs = (params: Record<string, string | number | boolean | undefined>) => {
@@ -163,38 +250,73 @@ export const adminApi = {
   deleteServicePricing: (id: string) => request(`/api/v1/admin/devices/pricing/${id}`, { method: "DELETE" }),
 
   // ── Daily Ops ────────────────────────────────────────────────────────────
+  // ── Daily Ops (mutations go through the offline-aware wrapper) ──────────
   dailyGetReport:   (date: string) =>
     request<any>(`/api/v1/daily/report/${date}`),
-  dailyUpdateReport:(date: string, body: { opening_cash?: number; counted_cash?: number }) =>
-    request<any>(`/api/v1/daily/report/${date}`, { method: "PATCH", body: JSON.stringify(body) }),
+  dailyUpdateReport:(date: string, body: { opening_cash?: number; counted_cash?: number; shift_notes?: string; staff_on_duty?: string }) =>
+    dailyMutation<any>(`/api/v1/daily/report/${date}`, { method: "PATCH", body: JSON.stringify(body) }),
   dailyLockReport:  (date: string) =>
-    request<any>(`/api/v1/daily/report/${date}/lock`, { method: "POST" }),
+    dailyMutation<any>(`/api/v1/daily/report/${date}/lock`, { method: "POST" }),
   dailyUnlockReport: (date: string, reason: string) =>
-    request<any>(`/api/v1/daily/report/${date}/unlock`, { method: "POST", body: JSON.stringify({ reason }) }),
-  dailyEod:         (date: string) =>
-    request<any>(`/api/v1/daily/report/${date}/eod`),
+    dailyMutation<any>(`/api/v1/daily/report/${date}/unlock`, { method: "POST", body: JSON.stringify({ reason }) }),
+  dailyEod:         (date: string, compare?: boolean) =>
+    request<import("../app/(app)/daily/types").EodSnapshot>(`/api/v1/daily/report/${date}/eod${qs({ compare })}`),
   dailyGetClicks:   (date: string) =>
     request<any[]>(`/api/v1/daily/report/${date}/clicks`),
+  dailyArchive:     (year: number, month: number) =>
+    request<import("../app/(app)/daily/types").ArchiveDay[]>(`/api/v1/daily/archive${qs({ year, month })}`),
+  dailyAnalytics:   (start: string, end: string) =>
+    request<import("../app/(app)/daily/types").AnalyticsResponse>(`/api/v1/daily/analytics${qs({ start, end })}`),
 
   dailyGetLeads:    (date: string) => request<any[]>(`/api/v1/daily/report/${date}/leads`),
   dailyAddLeads:    (date: string, body: { channel: string; source?: string; quantity: number; customer_name?: string; phone?: string; notes?: string }) =>
-    request<any[]>(`/api/v1/daily/report/${date}/leads`, { method: "POST", body: JSON.stringify(body) }),
-  dailyUpdateLead:  (id: string, date: string, body: { status: string; invoice_id?: string; phone?: string; sale_detail?: string }) =>
-    request<any>(`/api/v1/daily/leads/${id}${qs({ date_str: date })}`, { method: "PATCH", body: JSON.stringify(body) }),
+    dailyMutation<any[]>(`/api/v1/daily/report/${date}/leads`, { method: "POST", body: JSON.stringify(body) }),
+  dailyUpdateLead:  (id: string, date: string, body: { status: string; invoice_id?: string; phone?: string; sale_detail?: string; follow_up_at?: string }) =>
+    dailyMutation<any>(`/api/v1/daily/leads/${id}${qs({ date_str: date })}`, { method: "PATCH", body: JSON.stringify(body) }),
   dailyDeleteLead:  (id: string, date: string) =>
-    request<any>(`/api/v1/daily/leads/${id}${qs({ date_str: date })}`, { method: "DELETE" }),
+    dailyMutation<any>(`/api/v1/daily/leads/${id}${qs({ date_str: date })}`, { method: "DELETE" }),
 
   dailyGetLogistics: (date: string) => request<any[]>(`/api/v1/daily/report/${date}/logistics`),
-  dailyAddLogistics: (date: string, body: { movement_type: string; fulfillment_by: string; zone_id: string; quantity: number; notes?: string }) =>
-    request<any>(`/api/v1/daily/report/${date}/logistics`, { method: "POST", body: JSON.stringify(body) }),
+  dailyAddLogistics: (date: string, body: { movement_type: string; fulfillment_by: string; zone_id: string; quantity: number; notes?: string; customer_name?: string; customer_phone?: string; driver_name?: string }) =>
+    dailyMutation<import("../app/(app)/daily/types").LogisticsEntry>(`/api/v1/daily/report/${date}/logistics`, { method: "POST", body: JSON.stringify(body) }),
   dailyDeleteLogistics:(id: string, date: string) =>
-    request<any>(`/api/v1/daily/logistics/${id}${qs({ date_str: date })}`, { method: "DELETE" }),
+    dailyMutation<any>(`/api/v1/daily/logistics/${id}${qs({ date_str: date })}`, { method: "DELETE" }),
 
   dailyGetExpenses:  (date: string) => request<any[]>(`/api/v1/daily/report/${date}/expenses`),
-  dailyAddExpense:   (date: string, body: { vendor: string; reason: string; bill_ref?: string; payment_method: string; amount: number }) =>
-    request<any>(`/api/v1/daily/report/${date}/expenses`, { method: "POST", body: JSON.stringify(body) }),
+  dailyAddExpense:   (date: string, body: { vendor: string; reason: string; bill_ref?: string; payment_method: string; amount: number; category?: string }) =>
+    dailyMutation<any>(`/api/v1/daily/report/${date}/expenses`, { method: "POST", body: JSON.stringify(body) }),
   dailyDeleteExpense:(id: string, date: string) =>
-    request<any>(`/api/v1/daily/expenses/${id}${qs({ date_str: date })}`, { method: "DELETE" }),
+    dailyMutation<any>(`/api/v1/daily/expenses/${id}${qs({ date_str: date })}`, { method: "DELETE" }),
+
+  // Incidents (Phase 9)
+  dailyGetIncidents:   (date: string) =>
+    request<import("../app/(app)/daily/types").Incident[]>(`/api/v1/daily/report/${date}/incidents`),
+  dailyAddIncident:    (date: string, body: { description: string; severity?: string }) =>
+    dailyMutation<import("../app/(app)/daily/types").Incident>(`/api/v1/daily/report/${date}/incidents`, { method: "POST", body: JSON.stringify(body) }),
+  dailyUpdateIncident: (id: string, date: string, body: { resolved: boolean; resolution_note?: string }) =>
+    dailyMutation<import("../app/(app)/daily/types").Incident>(`/api/v1/daily/incidents/${id}${qs({ date_str: date })}`, { method: "PATCH", body: JSON.stringify(body) }),
+  dailyOpenIncidents:  () =>
+    request<import("../app/(app)/daily/types").Incident[]>(`/api/v1/daily/incidents/open`),
+
+  // EOD PDF + email (Phase 8)
+  dailyDownloadEodPdf: async (date: string) => {
+    const token = getToken();
+    const res = await fetch(`${BASE}/api/v1/daily/report/${date}/eod/pdf`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`PDF download failed (${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `eod-${date}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  dailyEmailEod: (date: string) =>
+    request<{ sent: boolean; recipients: string[] }>(`/api/v1/daily/report/${date}/eod/email`, { method: "POST" }),
 
   // ── Customers (CRM) ────────────────────────────────────────────────────────
   customersList:    (search?: string, page = 1) =>
@@ -222,4 +344,7 @@ export const adminApi = {
     }),
 };
 
-export const formatKES = (n: number) => `KES ${Math.round(n).toLocaleString("en-KE")}`;
+export const formatCurrency = (n: number, code = "KES") =>
+  `${code} ${Math.round(n).toLocaleString("en-KE")}`;
+
+export const formatKES = (n: number) => formatCurrency(n, "KES");

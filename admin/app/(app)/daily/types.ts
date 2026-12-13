@@ -14,6 +14,8 @@ export interface DailyReport {
   status: "open" | "closed";
   closed_by: string | null;
   closed_at: string | null;
+  shift_notes: string | null;   // Phase 9
+  staff_on_duty: string | null; // Phase 9
   created_at: string;
   updated_at: string;
 }
@@ -59,12 +61,23 @@ export interface LogisticsEntry {
   quantity: number;
   notes: string | null;
   invoice_id: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  driver_name: string | null;
   created_at: string;
 }
 
 // ── Expenses ──────────────────────────────────────────────────────────────────
 
 export type PaymentMethod = "cash" | "card" | "transfer";
+export type ExpenseCategory =
+  | "transport"
+  | "supplies"
+  | "utilities"
+  | "staff"
+  | "maintenance"
+  | "marketing"
+  | "other";
 
 export interface Expense {
   id: string;
@@ -74,6 +87,7 @@ export interface Expense {
   bill_ref: string | null;
   payment_method: PaymentMethod;
   amount: number;
+  category: ExpenseCategory | null;
   recorded_by: string | null;
   created_at: string;
 }
@@ -93,6 +107,31 @@ export interface CallbackRequest {
   note: string | null;
   status: "pending" | "called" | "dismissed";
   requested_at: string;
+}
+
+// ── Archive ───────────────────────────────────────────────────────────────────
+
+export interface ArchiveDay {
+  id: string;
+  report_date: string;
+  status: "open" | "closed";
+  opening_cash: number;
+  counted_cash: number;
+}
+
+// ── EOD comparison ────────────────────────────────────────────────────────────
+
+export interface EodComparisonPeriod {
+  total_sales: number;
+  bill_count: number;
+  leads_total: number;
+  leads_closed: number;
+  conversion: number;
+}
+
+export interface EodComparison {
+  yesterday: EodComparisonPeriod | null;
+  last_week: EodComparisonPeriod | null;
 }
 
 // ── EOD snapshot ──────────────────────────────────────────────────────────────
@@ -115,6 +154,7 @@ export interface EodLogistics {
   deliveries_total: number;
   deliveries_us: number;
   deliveries_not_us: number;
+  drivers?: Record<string, { pickups: number; deliveries: number }>;
   entries: LogisticsEntry[];
 }
 
@@ -147,6 +187,9 @@ export interface EodSnapshot {
   // Sub-modules
   leads: EodLeads;
   logistics: EodLogistics;
+  incidents?: { total: number; unresolved: number; items: Incident[] };
+  // Day comparison (Phase 8.4)
+  comparison?: EodComparison;
 }
 
 export interface EodOrder {
@@ -174,6 +217,54 @@ export interface LinkClick {
   label: string;
   destination: string;
   clicks: number;
+}
+
+// ── Incidents (Phase 9) ──────────────────────────────────────────────────────
+
+export type IncidentSeverity = "low" | "medium" | "high";
+
+export interface Incident {
+  id: string;
+  daily_report_id: string;
+  report_date?: string | null; // present on cross-day "open incidents" rows
+  description: string;
+  severity: IncidentSeverity;
+  reported_by: string | null;
+  resolved: boolean;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  resolution_note: string | null;
+  created_at: string;
+}
+
+// ── Analytics range (Phase 6) ────────────────────────────────────────────────
+
+export interface AnalyticsDay {
+  date: string;
+  sales: number;
+  bills: number;
+  leads: number;
+  leads_closed: number;
+  logistics: number;
+  expenses: number;
+  clicks: number;
+}
+
+export interface AnalyticsResponse {
+  start: string;
+  end: string;
+  days: AnalyticsDay[];
+  totals: {
+    sales: number;
+    bills: number;
+    leads: number;
+    leads_closed: number;
+    conversion: number;
+    logistics: number;
+    expenses: number;
+    clicks: number;
+  };
+  waterfall: { stage: string; value: number }[];
 }
 
 // ── Session / role ────────────────────────────────────────────────────────────

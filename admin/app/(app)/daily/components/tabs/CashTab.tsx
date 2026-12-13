@@ -3,7 +3,40 @@
 import { useEffect, useState } from "react";
 import { Wallet, Receipt, Loader2, Plus, Trash2 } from "lucide-react";
 import { adminApi, formatKES } from "@/lib/api";
-import type { DailyReport, Expense, EodSnapshot } from "../../types";
+import type { DailyReport, Expense, EodSnapshot, ExpenseCategory } from "../../types";
+
+// ── Category metadata ─────────────────────────────────────────────────────
+
+const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
+  { value: "transport",    label: "Transport"    },
+  { value: "supplies",     label: "Supplies"     },
+  { value: "utilities",    label: "Utilities"    },
+  { value: "staff",        label: "Staff"        },
+  { value: "maintenance",  label: "Maintenance"  },
+  { value: "marketing",    label: "Marketing"    },
+  { value: "other",        label: "Other"        },
+];
+
+const CATEGORY_PILL: Record<ExpenseCategory, string> = {
+  transport:   "bg-sky-500/15 text-sky-400",
+  supplies:    "bg-teal-500/15 text-teal-400",
+  utilities:   "bg-orange-500/15 text-orange-400",
+  staff:       "bg-pink-500/15 text-pink-400",
+  maintenance: "bg-lime-500/15 text-lime-400",
+  marketing:   "bg-purple-500/15 text-purple-400",
+  other:       "bg-zinc-500/15 text-zinc-400",
+};
+
+function categoryLabel(cat: ExpenseCategory | null): string {
+  if (!cat) return "Other";
+  return EXPENSE_CATEGORIES.find((c) => c.value === cat)?.label ?? "Other";
+}
+
+function categoryPill(cat: ExpenseCategory | null): string {
+  return CATEGORY_PILL[cat ?? "other"] ?? CATEGORY_PILL.other;
+}
+
+// ── Props ─────────────────────────────────────────────────────────────────
 
 interface Props {
   report: DailyReport;
@@ -64,6 +97,7 @@ export default function CashTab({
   const [reason, setReason] = useState("");
   const [billRef, setBillRef] = useState("");
   const [method, setMethod] = useState("cash");
+  const [category, setCategory] = useState<ExpenseCategory>("other");
   const [amount, setAmount] = useState("");
   const [addingExp, setAddingExp] = useState(false);
 
@@ -134,12 +168,14 @@ export default function CashTab({
         bill_ref: billRef || undefined,
         payment_method: method,
         amount: parseFloat(amount),
+        category,
       });
       setExpenses((prev) => [...prev, row as Expense]);
       setVendor("");
       setReason("");
       setBillRef("");
       setAmount("");
+      setCategory("other");
     } catch (e: unknown) {
       alert(e instanceof Error ? e.message : "Failed to add expense");
     } finally {
@@ -162,6 +198,13 @@ export default function CashTab({
   for (const e of expenses) {
     byMethod[e.payment_method] =
       (byMethod[e.payment_method] ?? 0) + parseFloat(String(e.amount || 0));
+  }
+
+  // Group expenses by category for the second footer row
+  const byCategory: Partial<Record<ExpenseCategory, number>> = {};
+  for (const e of expenses) {
+    const cat: ExpenseCategory = e.category ?? "other";
+    byCategory[cat] = (byCategory[cat] ?? 0) + parseFloat(String(e.amount || 0));
   }
 
   return (
@@ -289,6 +332,20 @@ export default function CashTab({
               </select>
             </div>
             <div className="flex flex-col gap-1">
+              <label className="text-xs text-ink-dim">Category</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                className="select-sm"
+              >
+                {EXPENSE_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
               <label className="text-xs text-ink-dim">Amount (KES)</label>
               <input
                 type="number"
@@ -324,6 +381,7 @@ export default function CashTab({
                 <th className="px-4 py-2 text-left font-medium">Reason</th>
                 <th className="px-4 py-2 text-left font-medium">Bill #</th>
                 <th className="px-4 py-2 text-left font-medium">Method</th>
+                <th className="px-4 py-2 text-left font-medium">Category</th>
                 <th className="px-4 py-2 text-right font-medium">Amount</th>
                 {!locked && <th className="px-4 py-2" />}
               </tr>
@@ -348,6 +406,13 @@ export default function CashTab({
                       }`}
                     >
                       {exp.payment_method}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded-full ${categoryPill(exp.category)}`}
+                    >
+                      {categoryLabel(exp.category)}
                     </span>
                   </td>
                   <td className="px-4 py-2.5 text-xs text-ink text-right font-medium">
@@ -377,6 +442,22 @@ export default function CashTab({
               </span>
             ))}
           </div>
+
+          {/* Footer breakdown by category */}
+          {Object.keys(byCategory).length > 0 && (
+            <div className="px-4 py-3 border-t border-base-border flex flex-wrap gap-4 text-xs">
+              {(Object.entries(byCategory) as [ExpenseCategory, number][]).map(([cat, v]) => (
+                <span key={cat} className="text-ink-dim">
+                  <span
+                    className={`inline-block px-1.5 py-0.5 rounded-full text-[10px] mr-1 ${categoryPill(cat)}`}
+                  >
+                    {categoryLabel(cat)}
+                  </span>
+                  <span className="text-ink font-semibold">{formatKES(v)}</span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
