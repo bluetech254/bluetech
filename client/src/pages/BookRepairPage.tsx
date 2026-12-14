@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -8,12 +8,188 @@ import { RepairService } from '../types';
 import { bookingSchema } from '../utils/validation';
 import Loading from '../components/common/Loading';
 import Input from '../components/common/Input';
-import Select from '../components/common/Select';
 import Button from '../components/common/Button';
+import ReviewsSection from '../components/reviews/ReviewsSection';
 import Card from '../components/common/Card';
-import { ChevronLeft, Calendar, User, Smartphone, Laptop, Tv, Camera, Speaker, Cpu, AlertCircle, FileText, CheckCircle, ShieldAlert, Loader2, ChevronRight, Search, X } from 'lucide-react';
+import { ChevronLeft, Calendar, User, Smartphone, Laptop, Tv, Camera, Speaker, Cpu, AlertCircle, FileText, CheckCircle, ShieldAlert, Loader2, ChevronRight, Search, X, ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { buildBookingMessage, openWhatsApp } from '../utils/whatsapp';
+
+// ── Appointment helpers ───────────────────────────────────────────────────────
+
+const BUSINESS_OPEN_HOUR  = 8;   // 8:00 AM
+const CUTOFF_HOUR         = 17;  // 5:00 PM
+const CUTOFF_MINUTE       = 30;  // → 5:30 PM cutoff
+const BUSINESS_CLOSE_HOUR = 19;  // 7:00 PM
+
+const TIME_SLOTS = [
+  { value: 'Morning - 8:00 AM',   label: '8:00 AM',  group: 'Morning',   hour: 8  },
+  { value: 'Morning - 9:00 AM',   label: '9:00 AM',  group: 'Morning',   hour: 9  },
+  { value: 'Morning - 10:00 AM',  label: '10:00 AM', group: 'Morning',   hour: 10 },
+  { value: 'Morning - 11:00 AM',  label: '11:00 AM', group: 'Morning',   hour: 11 },
+  { value: 'Afternoon - 12:00 PM',label: '12:00 PM', group: 'Afternoon', hour: 12 },
+  { value: 'Afternoon - 1:00 PM', label: '1:00 PM',  group: 'Afternoon', hour: 13 },
+  { value: 'Afternoon - 2:00 PM', label: '2:00 PM',  group: 'Afternoon', hour: 14 },
+  { value: 'Afternoon - 3:00 PM', label: '3:00 PM',  group: 'Afternoon', hour: 15 },
+  { value: 'Afternoon - 4:00 PM', label: '4:00 PM',  group: 'Afternoon', hour: 16 },
+  { value: 'Evening - 5:00 PM',   label: '5:00 PM',  group: 'Evening',   hour: 17 },
+  { value: 'Evening - 6:00 PM',   label: '6:00 PM',  group: 'Evening',   hour: 18 },
+];
+
+const DAYS   = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+function getNow() { return new Date(); }
+
+/** Is it past the booking cutoff right now? */
+function isPastCutoff() {
+  const n = getNow();
+  return n.getHours() > CUTOFF_HOUR || (n.getHours() === CUTOFF_HOUR && n.getMinutes() >= CUTOFF_MINUTE);
+}
+
+/** Earliest bookable date as a Date (time zeroed) */
+function getMinDate(): Date {
+  const d = getNow();
+  d.setHours(0, 0, 0, 0);
+  if (isPastCutoff()) d.setDate(d.getDate() + 1); // push to tomorrow
+  // Skip Sunday
+  if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+  return d;
+}
+
+function toDateStr(d: Date) {
+  // Use local year/month/day to avoid UTC offset shifting the date
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function isSameDay(a: Date, b: Date) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/** For a given selected date, return available time slots */
+function getAvailableSlots(selectedDate: Date) {
+  const now   = getNow();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const isToday = isSameDay(selectedDate, today);
+  return TIME_SLOTS.filter(slot => {
+    if (!isToday) return true;
+    // For today, only show slots still in the future (1 hr buffer)
+    return slot.hour > now.getHours() + 1;
+  });
+}
+
+// ── Custom Calendar Component ─────────────────────────────────────────────────
+interface CalendarProps {
+  value: string;          // YYYY-MM-DD
+  onChange: (v: string) => void;
+}
+
+function AppointmentCalendar({ value, onChange }: CalendarProps) {
+  const minDate  = getMinDate();
+  const initDate = value ? new Date(value + 'T00:00:00') : minDate;
+
+  const [viewYear,  setViewYear]  = useState(initDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(initDate.getMonth());
+
+  // Max bookable: 60 days out
+  const maxDate = new Date(minDate); maxDate.setDate(maxDate.getDate() + 60);
+
+  const firstDay = new Date(viewYear, viewMonth, 1).getDay(); // 0=Sun
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+  const selectedDate = value ? new Date(value + 'T00:00:00') : null;
+  const today = new Date(); today.setHours(0,0,0,0);
+
+  function prevMonth() {
+    if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y - 1); }
+    else setViewMonth(m => m - 1);
+  }
+  function nextMonth() {
+    if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y + 1); }
+    else setViewMonth(m => m + 1);
+  }
+
+  const canGoPrev = new Date(viewYear, viewMonth, 1) > new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+  const canGoNext = new Date(viewYear, viewMonth, 1) < new Date(maxDate.getFullYear(), maxDate.getMonth(), 1);
+
+  const cells: (number | null)[] = [
+    ...Array(firstDay).fill(null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden select-none">
+      {/* Header */}
+      <div className="flex items-center justify-between px-5 py-4 bg-gradient-to-r from-blue-600 to-blue-700">
+        <button type="button" onClick={prevMonth} disabled={!canGoPrev}
+          className="w-8 h-8 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/20 disabled:opacity-30 disabled:cursor-not-allowed transition-all">
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+        <span className="text-white font-bold text-sm tracking-wide">
+          {MONTHS[viewMonth]} {viewYear}
+        </span>
+        <button type="button" onClick={nextMonth} disabled={!canGoNext}
+          className="w-8 h-8 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/20 disabled:opacity-30 disabled:cursor-not-allowed transition-all">
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Day labels */}
+      <div className="grid grid-cols-7 bg-slate-50 border-b border-slate-100">
+        {DAYS.map(d => (
+          <div key={d} className={`text-center py-2 text-[10px] font-bold tracking-widest uppercase ${d === 'Sun' ? 'text-red-400' : 'text-slate-400'}`}>
+            {d}
+          </div>
+        ))}
+      </div>
+
+      {/* Date cells */}
+      <div className="grid grid-cols-7 p-2 gap-1">
+        {cells.map((day, i) => {
+          if (!day) return <div key={`e-${i}`} />;
+          const cellDate = new Date(viewYear, viewMonth, day);
+          const isSun       = cellDate.getDay() === 0;
+          const isPast      = cellDate < minDate;
+          const isFuture    = cellDate > maxDate;
+          const isDisabled  = isSun || isPast || isFuture;
+          const isSelected  = selectedDate ? isSameDay(cellDate, selectedDate) : false;
+          const isToday     = isSameDay(cellDate, today);
+
+          return (
+            <button
+              key={day}
+              type="button"
+              disabled={isDisabled}
+              onClick={() => onChange(toDateStr(cellDate))}
+              className={`
+                relative h-9 w-full rounded-xl text-sm font-semibold transition-all
+                ${isDisabled ? 'text-slate-200 cursor-not-allowed' : 'cursor-pointer'}
+                ${isSelected ? 'bg-blue-600 text-white shadow-md shadow-blue-200' : ''}
+                ${!isDisabled && !isSelected ? 'text-slate-700 hover:bg-blue-50 hover:text-blue-600' : ''}
+                ${isSun && !isSelected ? 'text-red-200' : ''}
+              `}
+            >
+              {day}
+              {isToday && !isSelected && (
+                <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 bg-blue-400 rounded-full" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Legend */}
+      <div className="px-4 pb-3 flex items-center gap-4 text-[10px] text-slate-400">
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />Selected</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-400 inline-block" />Today</span>
+        <span className="flex items-center gap-1 text-red-300">Sun = Closed</span>
+      </div>
+    </div>
+  );
+}
 
 const DEVICE_CATEGORIES = [
   { type: 'phone',   label: 'Phone',   icon: Smartphone },
@@ -21,7 +197,7 @@ const DEVICE_CATEGORIES = [
   { type: 'tv',      label: 'TV',      icon: Tv },
   { type: 'camera',  label: 'Camera',  icon: Camera },
   { type: 'speaker', label: 'Speaker', icon: Speaker },
-  { type: 'gadget',  label: 'Gadget',  icon: Cpu },
+  { type: 'other',   label: 'Other',   icon: Cpu },
 ];
 
 import { API_BASE_URL } from '../utils/constants';
@@ -33,6 +209,9 @@ export const BookRepairPage = () => {
   const [service, setService] = useState<RepairService | null>(null);
   const [loadingService, setLoadingService] = useState(!!serviceId); // only show loading if there's a serviceId to fetch
   const [submitting, setSubmitting] = useState(false);
+
+  const minDateStr  = toDateStr(getMinDate());
+  const tomorrowStr = minDateStr;
 
   // Device selection state — progressive: category → brand → model
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -47,11 +226,36 @@ export const BookRepairPage = () => {
   const [pickupAddress, setPickupAddress] = useState('');
   const [fulfillmentError, setFulfillmentError] = useState('');
 
+  // Appointment state — controlled outside react-hook-form for custom UI
+  const [apptDate, setApptDate] = useState<string>(tomorrowStr);
+  const [apptTime, setApptTime] = useState<string>('');
+
+  const availableSlots = useMemo(() => {
+    if (!apptDate) return TIME_SLOTS;
+    return getAvailableSlots(new Date(apptDate + 'T00:00:00'));
+  }, [apptDate]);
+
+  // If selected time is no longer available after date change, clear it
+  useEffect(() => {
+    if (apptTime && !availableSlots.find(s => s.value === apptTime)) {
+      setApptTime('');
+    }
+  }, [availableSlots, apptTime]);
+
+  // Format selected date for display
+  const apptDateDisplay = useMemo(() => {
+    if (!apptDate) return '';
+    const d = new Date(apptDate + 'T00:00:00');
+    const today = new Date(); today.setHours(0,0,0,0);
+    const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+    if (isSameDay(d, today))    return 'Today';
+    if (isSameDay(d, tomorrow)) return 'Tomorrow';
+    return d.toLocaleDateString('en-KE', { weekday: 'short', day: 'numeric', month: 'short' });
+  }, [apptDate]);
+
   const [paymentModal, setPaymentModal] = useState<{
     bookingId: string; amount: number; email: string; reference: string; servicePrice: number;
   } | null>(null);
-
-  const tomorrowStr = new Date(Date.now() + 86400000).toISOString().split('T')[0];
 
   useEffect(() => {
     if (!serviceId) return;
@@ -101,11 +305,23 @@ export const BookRepairPage = () => {
     defaultValues: {
       customer_name: '', customer_phone: '', customer_email: '',
       device_brand: '', device_model: '', issue_description: '',
-      preferred_date: tomorrowStr, preferred_time: '', notes: '', terms_accepted: false,
+      notes: '', terms_accepted: false,
     }
   });
 
   const onSubmit = async (formData: any) => {
+    // Run manual checks first so the user sees feedback before the spinner
+    const missing: string[] = [];
+    if (!selectedCategory)        missing.push('device type');
+    if (!selectedBrand)           missing.push('device brand');
+    if (!apptDate)                missing.push('appointment date');
+    if (!apptTime)                missing.push('time slot');
+
+    if (missing.length > 0) {
+      toast.error(`Please select your ${missing.join(', ')}.`);
+      return;
+    }
+
     setSubmitting(true);
     const toastId = toast.loading('Submitting your repair booking...');
     try {
@@ -129,6 +345,8 @@ export const BookRepairPage = () => {
         issue_description: formData.issue_description,
         fulfillment_type: fulfillmentType,
         pickup_address: fulfillmentType === 'pickup' ? pickupAddress.trim() : undefined,
+        preferred_date: apptDate,
+        preferred_time: apptTime,
       });
 
       toast.success(
@@ -218,7 +436,11 @@ export const BookRepairPage = () => {
 
         {/* Form */}
         <div className="lg:col-span-2 lg:order-1 space-y-4">
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          <form onSubmit={handleSubmit(onSubmit, (fieldErrors) => {
+            const first = Object.values(fieldErrors)[0];
+            const msg = (first as any)?.message;
+            toast.error(msg || 'Please fill in all required fields.');
+          })} className="space-y-4">
 
             {/* Step 1: Device */}
             <Card className="p-4 sm:p-6 space-y-4">
@@ -456,27 +678,79 @@ export const BookRepairPage = () => {
             </Card>
 
             {/* Step 4: Appointment */}
-            <Card className="p-4 sm:p-6 space-y-4">
+            <Card className="p-4 sm:p-6 space-y-5">
               <h2 className="text-sm sm:text-base font-bold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-blue-600" />Step 4: Appointment
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Input id="preferred_date" type="date" min={tomorrowStr} label="Preferred Date (required)"
-                  error={errors.preferred_date?.message} {...register('preferred_date')} />
-                <Select id="preferred_time" label="Time Slot (required)" placeholder="-- Choose Time --"
-                  error={errors.preferred_time?.message}
-                  options={[
-                    { value: 'Morning', label: 'Morning (08:00 AM – 12:00 PM)' },
-                    { value: 'Afternoon', label: 'Afternoon (12:00 PM – 04:00 PM)' },
-                    { value: 'Evening', label: 'Evening (04:00 PM – 08:00 PM)' },
-                  ]}
-                  {...register('preferred_time')}
-                />
-              </div>
+
+              {/* Cutoff notice */}
+              {isPastCutoff() && (
+                <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-800">
+                  <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
+                  <span>Bookings for today are closed (after 5:30 PM). Your earliest available date is <strong>{apptDateDisplay}</strong>.</span>
+                </div>
+              )}
+
+              {/* Selected summary pill */}
+              {apptDate && apptTime && (
+                <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-blue-700">
+                  <CheckCircle className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                  {apptDateDisplay} · {TIME_SLOTS.find(s => s.value === apptTime)?.label}
+                </div>
+              )}
+
+              {/* Calendar */}
               <div>
-                <label htmlFor="notes" className="block text-sm font-semibold text-slate-700 mb-1.5">Additional Notes (optional)</label>
+                <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Select Date</p>
+                <AppointmentCalendar value={apptDate} onChange={(v) => { setApptDate(v); setApptTime(''); }} />
+              </div>
+
+              {/* Time slots */}
+              {apptDate && (
+                <div>
+                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Select Time Slot</p>
+                  {availableSlots.length === 0 ? (
+                    <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-800">
+                      <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0" />
+                      No slots left for today. Please pick another day.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {(['Morning', 'Afternoon', 'Evening'] as const).map(group => {
+                        const slots = availableSlots.filter(s => s.group === group);
+                        if (!slots.length) return null;
+                        return (
+                          <div key={group}>
+                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">{group}</p>
+                            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                              {slots.map(slot => (
+                                <button
+                                  key={slot.value}
+                                  type="button"
+                                  onClick={() => setApptTime(slot.value)}
+                                  className={`py-2.5 px-3 rounded-xl border-2 text-sm font-bold transition-all ${
+                                    apptTime === slot.value
+                                      ? 'border-blue-600 bg-blue-600 text-white shadow-md shadow-blue-200'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-blue-600'
+                                  }`}
+                                >
+                                  {slot.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Notes */}
+              <div>
+                <label htmlFor="notes" className="block text-sm font-semibold text-slate-700 mb-1.5">Additional Notes <span className="text-slate-400 font-normal">(optional)</span></label>
                 <textarea id="notes" rows={2}
-                  placeholder="E.g. Call before coming, urgent, prefer home pickup..."
+                  placeholder="E.g. Call before coming, urgent repair, prefer morning..."
                   className="w-full py-3 px-4 border-2 border-slate-200 focus:border-blue-500 rounded-lg outline-none text-sm bg-white"
                   {...register('notes')}
                 />
@@ -526,8 +800,8 @@ export const BookRepairPage = () => {
                     issueDescription: vals.issue_description || undefined,
                     customerName:     vals.customer_name    || undefined,
                     customerPhone:    vals.customer_phone   || undefined,
-                    preferredDate:    vals.preferred_date   || undefined,
-                    preferredTime:    vals.preferred_time   || undefined,
+                    preferredDate:    apptDate ? apptDateDisplay : undefined,
+                    preferredTime:    apptTime ? TIME_SLOTS.find(s => s.value === apptTime)?.label : undefined,
                     notes:            vals.notes            || undefined,
                   });
                   openWhatsApp(msg);
@@ -545,7 +819,13 @@ export const BookRepairPage = () => {
         </div>
       </div>
 
-      </div>
+      {/* Reviews — only shown when viewing a specific service */}
+      {serviceId && (
+        <div className="pt-6 border-t border-slate-100">
+          <ReviewsSection targetType="service" targetId={serviceId} />
+        </div>
+      )}
+    </div>
   );
 };
 

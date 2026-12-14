@@ -5,7 +5,7 @@
  */
 
 /** Business WhatsApp number in international format (no + or spaces). */
-export const BUSINESS_WHATSAPP = '254739224825';
+export const BUSINESS_WHATSAPP = '254707454182';
 
 /** Open a wa.me link in a new tab. */
 export const openWhatsApp = (message: string): void => {
@@ -23,7 +23,6 @@ export interface OrderWhatsAppParams {
   deliveryZone?: string;
   deliveryFee?: number;
   total: number;
-  // Customer details — prefilled from checkout form
   customerName?: string;
   customerPhone?: string;
   deliveryAddress?: string;
@@ -43,47 +42,75 @@ export const buildOrderMessage = ({
 }: OrderWhatsAppParams): string => {
   const itemLines = items.map(
     (it, i) =>
-      `${i + 1}. ${it.name}\n    Qty: ${it.quantity}  ×  ${fmt(it.price)}  =  *${fmt(it.price * it.quantity)}*`
+      `${i + 1}. ${it.name}\n    Qty: ${it.quantity}  x  ${fmt(it.price)}  =  *${fmt(it.price * it.quantity)}*`
   );
 
   const lines: string[] = [
-    '🛍️ *ORDER REQUEST*',
-    '*Fixit Blue Technology*',
+    '━━━━━━━━━━━━━━━━━━━━━━━',
+    '🔵 *FIXIT BLUE TECHNOLOGY*',
+    '    _Order Request_',
+    '━━━━━━━━━━━━━━━━━━━━━━━',
     '',
-    '*📦 Items Ordered:*',
+    '🛒 *Items*',
     ...itemLines,
     '',
-    `🧾 Subtotal:       ${fmt(subtotal)}`,
+    `🧾 Subtotal:    ${fmt(subtotal)}`,
   ];
 
   if (deliveryZone) {
     lines.push(`🚚 Delivery (${deliveryZone}):  ${fmt(deliveryFee ?? 0)}`);
   }
 
-  lines.push(`💰 *TOTAL:          ${fmt(total)}*`);
+  lines.push(`💰 *Total:      ${fmt(total)}*`);
 
   lines.push(
     '',
-    '📍 *Delivery Details:*',
-    `Name:    ${customerName     || '_[Please fill in your name]_'}`,
-    `Address: ${deliveryAddress  || '_[Please fill in your delivery address]_'}`,
-    `Phone:   ${customerPhone    || '_[Please confirm your phone number]_'}`,
+    '📍 *Delivery Details*',
+    `    Name:    ${customerName    || '_[Your full name]_'}`,
+    `    Address: ${deliveryAddress || '_[Your delivery address]_'}`,
+    `    Phone:   ${customerPhone   || '_[Your phone number]_'}`,
   );
 
-  if (notes) lines.push(`📝 Notes:   ${notes}`);
+  if (notes) {
+    lines.push('');
+    lines.push('📝 *Notes*');
+    lines.push(`    ${notes}`);
+  }
 
   lines.push(
     '',
-    '✅ Please confirm stock availability and share payment details.',
-    '⏱️ Expected response within *30 minutes* during business hours.',
+    '━━━━━━━━━━━━━━━━━━━━━━━',
+    '_We will confirm stock availability and payment details within *30 minutes* during business hours._',
     '',
-    '_Fixit Blue Technology — Fast · Honest · Professional_ 🔵',
+    '📍 *Tom Mboya St, Nairobi CBD*',
+    '⏰ Mon – Sat: 8am – 7pm',
   );
 
   return lines.join('\n');
 };
 
-// ─── Booking message ────────────────────────────────────────────────────────────
+export interface ProductEnquiryParams {
+  productName: string;
+  brand?: string;
+  price?: number;
+  productUrl?: string;
+}
+
+export const buildProductEnquiryMessage = ({
+  productName,
+  brand,
+  price,
+  productUrl,
+}: ProductEnquiryParams): string => {
+  const lines: string[] = [
+    `Hi, is this product still available?`,
+    '',
+    `Product: ${productName}${brand ? ` (${brand})` : ''}`,
+  ];
+  if (price)      lines.push(`Price: KES ${price.toLocaleString('en-KE')}`);
+  if (productUrl) lines.push(`Link: ${productUrl}`);
+  return lines.join('\n');
+};
 
 export interface BookingWhatsAppParams {
   serviceName?: string;
@@ -91,7 +118,6 @@ export interface BookingWhatsAppParams {
   deviceBrand?: string;
   deviceModel?: string;
   issueDescription?: string;
-  // Customer details — prefilled from booking form
   customerName?: string;
   customerPhone?: string;
   preferredDate?: string;
@@ -111,42 +137,51 @@ export const buildBookingMessage = ({
   preferredTime,
   notes,
 }: BookingWhatsAppParams): string => {
-  const lines: string[] = [
-    '🔧 *REPAIR BOOKING REQUEST*',
-    '*Fixit Blue Technology*',
-    '',
-    '📋 *Service Details:*',
-  ];
-
-  if (serviceName) lines.push(`🔩 Service:      *${serviceName}*`);
-
-  lines.push('', '📱 *Device Information:*');
-  if (deviceType)  lines.push(`   Type:   ${deviceType.charAt(0).toUpperCase() + deviceType.slice(1)}`);
-  if (deviceBrand) lines.push(`   Brand:  ${deviceBrand}`);
-  if (deviceModel) lines.push(`   Model:  ${deviceModel}`);
-  if (!deviceBrand && !deviceModel) lines.push('   _[Please describe your device]_');
-
-  if (issueDescription) {
-    lines.push('', '🚨 *Problem Description:*', `_${issueDescription}_`);
-  } else {
-    lines.push('', '🚨 *Problem Description:*', '_[Please describe the issue with your device]_');
+  // Strip device prefix for a natural read
+  const devicePrefixes = ['Gaming Console', 'Smartwatch', 'Laptop', 'Phone', 'Tablet', 'TV'];
+  let device   = deviceBrand || '';
+  let category = deviceType  || '';
+  let devicePrefix = '';
+  for (const prefix of devicePrefixes) {
+    if (category.startsWith(prefix)) {
+      devicePrefix = prefix;
+      category = category.slice(prefix.length).trim();
+      break;
+    }
   }
 
-  lines.push(
-    '',
-    '👤 *Your Details:*',
-    `Name:  ${customerName  || '_[Your full name]_'}`,
-    `Phone: ${customerPhone || '_[Your phone number]_'}`,
-  );
+  // If no form data at all — short opener from service card click
+  const hasFormData = customerName || customerPhone || issueDescription || deviceBrand || deviceModel || preferredDate;
+  if (!hasFormData) {
+    const what = [serviceName, category].filter(Boolean).join(' - ');
+    const on   = devicePrefix ? ` on my ${devicePrefix}` : '';
+    return `Hi, I'd like to inquire about ${what}${on}. Are you available?`;
+  }
 
-  lines.push(
+  // Full prefilled message from booking form
+  const lines: string[] = [
+    'Hi, I would like to book a repair.',
     '',
-    '🗓️ *Preferred Appointment:*',
-    `Date: ${preferredDate || '_[e.g. Tomorrow, 15 Oct]_'}`,
-    `Time: ${preferredTime || '_[e.g. Morning / Afternoon]_'}`,
-  );
+  ];
 
-  if (notes) lines.push(`📝 Notes: ${notes}`);
+  if (serviceName || category) {
+    lines.push(`Service: ${[serviceName, category].filter(Boolean).join(' - ')}`);
+  }
+
+  const deviceLine = [devicePrefix || deviceType, deviceBrand, deviceModel].filter(Boolean).join(' - ');
+  if (deviceLine) lines.push(`Device: ${deviceLine}`);
+
+  if (issueDescription) lines.push(`Issue: ${issueDescription}`);
+
+  if (customerName)  lines.push(`Name: ${customerName}`);
+  if (customerPhone) lines.push(`Phone: ${customerPhone}`);
+
+  if (preferredDate || preferredTime) {
+    const appt = [preferredDate, preferredTime].filter(Boolean).join(' at ');
+    lines.push(`Appointment: ${appt}`);
+  }
+
+  if (notes) lines.push(`Notes: ${notes}`);
 
   return lines.join('\n');
 };

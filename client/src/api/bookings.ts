@@ -9,6 +9,8 @@ export interface CreateBookingData {
   issue_description: string;
   fulfillment_type: 'dropoff' | 'pickup';
   pickup_address?: string;
+  preferred_date?: string;
+  preferred_time?: string;
 }
 
 export const createBooking = async (bookingData: CreateBookingData): Promise<Booking> => {

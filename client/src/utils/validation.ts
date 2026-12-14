@@ -42,10 +42,8 @@ export const bookingSchema = z.object({
   device_brand: z.string().optional(),
   device_model: z.string().optional(),
   issue_description: z.string().min(10, 'Please provide at least 10 characters'),
-  preferred_date: z.string().min(1, 'Please select a date'),
-  preferred_time: z.string().min(1, 'Please select a time'),
   notes: z.string().optional(),
-  terms_accepted: z.boolean().refine((val) => val === true, 'You must accept terms'),
+  terms_accepted: z.boolean().refine((val) => val === true, 'You must accept the terms to proceed'),
 });
 
 // Contact Form Schema

@@ -54,7 +54,10 @@ def get_models(brand_id: UUID, device_type: str | None = Query(None)):
     if device_type:
         q = q.eq("device_type", device_type)
     resp = q.order("release_year", desc=True).order("name").execute()
-    return {"data": resp.data or []}
+    models = resp.data or []
+    # Always surface "Other" as the first option
+    models.sort(key=lambda m: (0 if m["name"] == "Other" else 1, m["name"]))
+    return {"data": models}
 
 
 # NOTE: Public service pricing was removed — no service price is exposed to clients.

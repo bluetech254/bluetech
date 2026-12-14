@@ -4,6 +4,7 @@ import { getProductById, getProducts } from '../api/products';
 import { Product } from '../types';
 import ProductDetail from '../components/products/ProductDetail';
 import SectionCarousel from '../components/products/SectionCarousel';
+import ReviewsSection from '../components/reviews/ReviewsSection';
 import Loading from '../components/common/Loading';
 import { ChevronLeft } from 'lucide-react';
 
@@ -65,6 +66,11 @@ export const ProductDetailPage = () => {
 
       {/* Main product display card */}
       <ProductDetail product={product} />
+
+      {/* Reviews */}
+      <div className="pt-6 border-t border-slate-100">
+        <ReviewsSection targetType="product" targetId={product.id} />
+      </div>
 
       {/* More Like This */}
       {relatedProducts.length > 0 && (

@@ -6,7 +6,7 @@ import { useCart } from '../../hooks/useCart';
 import Button from '../common/Button';
 import Badge from '../common/Badge';
 import QuantityStepper from '../common/QuantityStepper';
-import { buildOrderMessage, openWhatsApp } from '../../utils/whatsapp';
+import { buildProductEnquiryMessage, openWhatsApp } from '../../utils/whatsapp';
 
 interface ProductDetailProps {
   product: Product;
@@ -172,10 +172,12 @@ export const ProductDetail = ({ product }: ProductDetailProps) => {
                   type="button"
                   onClick={() =>
                     openWhatsApp(
-                      buildOrderMessage({
-                        items: [{ name: name || 'Product', quantity, price }],
-                        subtotal: price * quantity,
-                        total: price * quantity,
+                      buildProductEnquiryMessage({
+                        productName: name || 'Product',
+                        brand:       brand || undefined,
+                        price,
+                        
+                        productUrl:  `${window.location.origin}/products/${id}`,
                       })
                     )
                   }
@@ -200,10 +202,12 @@ export const ProductDetail = ({ product }: ProductDetailProps) => {
                   type="button"
                   onClick={() =>
                     openWhatsApp(
-                      buildOrderMessage({
-                        items: [{ name: name || 'Product', quantity: 1, price }],
-                        subtotal: price,
-                        total: price,
+                      buildProductEnquiryMessage({
+                        productName: name || 'Product',
+                        brand:       brand || undefined,
+                        price,
+                        
+                        productUrl:  `${window.location.origin}/products/${id}`,
                       })
                     )
                   }

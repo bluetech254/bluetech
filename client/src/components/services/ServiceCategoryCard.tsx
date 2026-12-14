@@ -84,6 +84,7 @@ function shortLabel(category: string): string {
 }
 
 interface Props {
+  key?: React.Key;
   category: string;
   serviceCount: number;
   index: number;

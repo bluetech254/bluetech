@@ -93,4 +93,8 @@ x.txt
 
 # Ad-hoc seed/migration scripts
 *.sql
+# Keep canonical backend schema and migration SQL tracked despite the blanket *.sql rule
+!backend/schema.sql
+!backend/migrations/*.sql
+!backend/supabase/*.sql
 admin/tsconfig.tsbuildinfo
